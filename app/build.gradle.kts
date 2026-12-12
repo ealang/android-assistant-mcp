@@ -15,13 +15,13 @@ val localProps = Properties().apply {
 }
 
 android {
-    namespace = "io.github.ealang.agentbasicsmcp"
+    namespace = "io.github.ealang.assistantmcp"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
-        applicationId = "io.github.ealang.agentbasicsmcp"
+        applicationId = "io.github.ealang.assistantmcp"
         // Android 10: the first release where background activity starts
         // need the overlay grant and background location is its own
         // permission, so the code has no older branch to carry.

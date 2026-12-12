@@ -1,4 +1,4 @@
-# Working on android-agent-basics-mcp
+# Working on android-assistant-mcp
 
 ## Generic-first: what the tool surface is
 
