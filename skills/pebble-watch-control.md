@@ -40,7 +40,7 @@ watchapp, not how the watchapp responded to it.
 
 ### Compatibility
 
-Sending and receiving work only for a watchapp that names Agent Basics
+Sending and receiving work only for a watchapp that names Assistant
 MCP as its Android companion. Use this family whenever it is available:
 it needs no ping, says why a send failed, is able to send multiple messages in one
 call, and reads what the watchapp sends back.
@@ -180,7 +180,7 @@ JSON object.
 ### Compatibility
 
 The legacy API. It reaches any watchapp, and is the only way to send to
-one that does not name Agent Basics MCP as its companion. Nothing can be
+one that does not name Assistant MCP as its companion. Nothing can be
 read back.
 
 ### Sending to a watchapp

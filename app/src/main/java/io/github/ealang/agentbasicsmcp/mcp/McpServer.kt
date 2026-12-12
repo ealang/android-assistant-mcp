@@ -369,7 +369,7 @@ class McpServer(
             if (!featureEnabled(FileTools.FEATURE)) {
                 throw FileProblem(
                     FileProblem.Kind.FORBIDDEN,
-                    "The user has switched the file tools off in the Agent Basics MCP app.",
+                    "The user has switched the file tools off in the Assistant MCP app.",
                 )
             }
             if (upload != null) {
@@ -462,7 +462,7 @@ class McpServer(
         }
 
         if (!featureEnabled(PebbleTools.FEATURE)) {
-            return end("the user has switched the PebbleKit tools off in the Agent Basics MCP app.")
+            return end("the user has switched the PebbleKit tools off in the Assistant MCP app.")
         }
         val maxAge = call.request.queryParameters["max_age_seconds"].let { given ->
             if (given == null) {
@@ -612,7 +612,7 @@ class McpServer(
                         // the handshake still arrives here by name.
                         !enabled(spec) ->
                             "FAILED: the user has switched this tool off in the " +
-                                "Agent Basics MCP app." to true
+                                "Assistant MCP app." to true
                         else -> spec.handler(args)
                     }
                 } catch (t: Throwable) {

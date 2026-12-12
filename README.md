@@ -1,4 +1,4 @@
-# Agent Basics MCP
+# Android Assistant MCP
 
 ![icon](art/icons/launcher-50pct.png)
 

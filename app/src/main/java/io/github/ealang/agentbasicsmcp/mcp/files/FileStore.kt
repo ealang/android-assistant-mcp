@@ -225,7 +225,7 @@ class FileStore(context: Context) : ServedFiles {
             if (!backend.writable) {
                 throw FileProblem(
                     FileProblem.Kind.FORBIDDEN,
-                    "That folder is read-only. The user sets this in the Agent Basics MCP app.",
+                    "That folder is read-only. The user sets this in the Assistant MCP app.",
                 )
             }
             return this

@@ -493,7 +493,7 @@ class McpService : Service() {
         )
 
         return Notification.Builder(this, channel)
-            .setContentTitle(if (trouble) "Agent Basics MCP server is down" else "Agent Basics MCP")
+            .setContentTitle(if (trouble) "Assistant MCP server is down" else "Assistant MCP")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setOnlyAlertOnce(true)

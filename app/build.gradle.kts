@@ -47,7 +47,7 @@ android {
 
     // Labels live here rather than in the manifest so each build type can
     // carry its own. app_label names the app in Settings and notifications;
-    // launcher_label is the shorter one under the home-screen icon.
+    // launcher_label is the one under the home-screen icon.
     buildTypes {
         getByName("debug") {
             isMinifyEnabled = false
@@ -56,15 +56,15 @@ android {
             // release-signed copy can stay on the phone while development
             // builds come and go.
             applicationIdSuffix = ".debug"
-            resValue("string", "app_label", "Agent Basics MCP (debug)")
-            resValue("string", "launcher_label", "Agent Basics (debug)")
+            resValue("string", "app_label", "Assistant MCP (debug)")
+            resValue("string", "launcher_label", "Assistant MCP (debug)")
         }
         getByName("release") {
             // Not shrunk: a release behaves exactly like the debug build it
             // was tested as. Signing is a step after the build (see README).
             isMinifyEnabled = false
-            resValue("string", "app_label", "Agent Basics MCP")
-            resValue("string", "launcher_label", "Agent Basics")
+            resValue("string", "app_label", "Assistant MCP")
+            resValue("string", "launcher_label", "Assistant MCP")
         }
     }
 
