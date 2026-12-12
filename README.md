@@ -41,55 +41,37 @@ sessions, etc.). Knowledge of how to drive specific apps is recorded in
 |---|---|---|
 | ✅ [Agent Timer](skills/pebble-apps/agent-timer.md) | start a timer on the watch | [Pebble Appstore](https://apps.repebble.com/a8e93aeb045440408d0543c0) |
 
-**Generic mechanisms:**
-
-- [Media control](skills/media-control.md) — play, pause, skip, seek and
-  queue in any app with a media session, including apps that refuse the
-  standard route.
-- [Media discovery](skills/media-discovery.md) — finding something
-  playable: browse, search, the queue, now playing, the vendor's web API.
-- [App launch](skills/app-launch.md) — when opening an app's screen is
-  needed at all.
-- [Timers and alarms](skills/alarms-and-timers.md) — setting them on
-  whatever clock app the phone uses.
-- [Files](skills/files.md) — moving files on and off the phone and
-  opening one in another app.
-- [Pebble watch control](skills/pebble-watch-control.md) — launching a
-  watchapp and sending it a message.
-
-Give the agent only the files for the apps you use. The recommended way
-is a personal skill file, or a section of your own agent instructions,
-that links the files for your apps and adds your preferences: which
-podcast app is *the* podcast app, the usual navigation mode, what a bare
-"set a timer" should mean. [skills/AGENTS.md](skills/AGENTS.md) explains
-how the files are organised and how to write one for a new app.
-
 ## Tools
 
-Each family has its own switch in the app, and a family that is switched
-off is absent from the server's `tools/list`.
+Tool families can be individually enabled in the app.
 
 - **Generic Android**
   - **Inspect** — shows what an installed app exposes.
-  - **Intents** — dry-run and send intents to any app.
+  - **Intents** — dry-run and send intents to any app. See
+    [app launch](skills/app-launch.md) and
+    [timers and alarms](skills/alarms-and-timers.md).
   - **Content providers** — read app state and call provider methods.
   - **Media** — browse, search, play and control any app with a media
-    session.
+    session. See [media control](skills/media-control.md) and
+    [media discovery](skills/media-discovery.md).
 - **Files** — upload, download and manage files in a private temporary
-  folder and in folders you add in the app.
+  folder and in folders you add in the app. See [files](skills/files.md).
 - **Phone** — location, find my phone, volume, flashlight and
   notifications.
 - **Pebble watch** — launch a watchapp and exchange messages with it;
-  needs the Pebble companion app on the phone.
+  needs the Pebble companion app on the phone. See
+  [Pebble watch control](skills/pebble-watch-control.md).
 
 ## Setting up
 
-The app runs a plain HTTP server on the phone, speaking MCP (JSON-RPC
-2.0) at `POST /mcp` and requiring `Authorization: Bearer <token>`. The
-traffic is unencrypted, so it is meant to be reached over a VPN rather than
-the open network. [Tailscale](https://play.google.com/store/apps/details?id=com.tailscale.ipn)
-is recommended. The app installs on Android 10 (API 29) or later.
+[Reference integration](https://gist.github.com/ealang/d9ab94d76cd7f59f20587f94956a781c) using [Pebble Index](https://repebble.com/index) to send messages to an AI assistant.
 
-Curate skill files for the apps you actually use, as described above;
-what the agent learns about a new app belongs in a new file under
-[skills/](skills/).
+Give the agent only the skill files for the apps you use. The recommended way
+is a personal skill file, or a section of your own agent instructions,
+that links the files for your apps and adds your preferences: which
+podcast app is *the* podcast app, the usual navigation mode, what a bare
+"set a timer" should mean, etc.
+
+The app runs a plain HTTP server on the phone. The traffic is unencrypted,
+so it is meant to be reached over a VPN rather than an open network. [Tailscale](https://play.google.com/store/apps/details?id=com.tailscale.ipn)
+is recommended.
