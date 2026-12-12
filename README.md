@@ -2,19 +2,18 @@
 
 ![icon](art/icons/launcher-50pct.png)
 
-An MCP server that runs on an Android phone, so an agent can act on the device
-the user is actually carrying: open apps, control media, set timers, read the
-phone's location, drive a paired Pebble watch, etc.
+An MCP server that runs locally on an Android phone. It lets an AI agent
+control media and apps, set timers, get the phone's location, drive a
+Pebble watch, etc.
 
 Install the [latest release](https://github.com/ealang/android-assistant-mcp/releases).
 
 ## Design
 
-The app exposes **generic automation interfaces** — Android's (intents,
-content providers, media sessions) and the Pebble platform's (watchapp
-launch and messaging) — rather than including support for any particular
-app. Driving a specific app is done through those interfaces, and the
-knowledge of how, lives in skill files under [`skills/`](skills).
+Rather than hardcoding support for any particular app, the MCP server
+exposes generic automation interfaces (intents, content providers, media
+sessions, etc.). Knowledge of how to drive specific apps is recorded in
+[skill files](skills).
 
 ## Agent skill file library
 
@@ -35,7 +34,6 @@ knowledge of how, lives in skill files under [`skills/`](skills).
 | 🟡 [YouTube](skills/android-apps/youtube.md) | playback by URL; launch needs the phone unlocked, then transport screen locked |
 | 🟡 [Samsung Clock](skills/android-apps/samsung-clock.md) | timers, alarms, silence a ringing timer; cannot dismiss, snooze or cancel alarms; screen locked |
 | 🟡 [Sleep as Android](skills/android-apps/sleep-as-android.md) | create alarms; cannot read or change them |
-| ❌ [Eleven Reader](skills/android-apps/eleven-reader.md) | nothing |
 
 **Pebble watchapps:**
 
