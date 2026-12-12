@@ -2,8 +2,8 @@
 
 ![icon](art/icons/launcher-50pct.png)
 
-An MCP server that runs locally on an Android phone. It lets an AI agent
-control media and apps, set timers, get the phone's location, drive a
+An MCP server that runs locally on an Android phone. Allows an AI assistant
+to control media and apps, set timers, get the phone's location, drive a
 Pebble watch, etc.
 
 Install the [latest release](https://github.com/ealang/android-assistant-mcp/releases).
@@ -11,7 +11,7 @@ Install the [latest release](https://github.com/ealang/android-assistant-mcp/rel
 ## Design
 
 Rather than hardcoding support for any particular app, the MCP server
-exposes generic automation interfaces (intents, content providers, media
+exposes generic Android automation interfaces (intents, content providers, media
 sessions, etc.). Knowledge of how to drive specific apps is recorded in
 [skill files](skills).
 
