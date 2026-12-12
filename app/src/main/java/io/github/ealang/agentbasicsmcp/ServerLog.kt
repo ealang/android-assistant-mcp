@@ -108,7 +108,7 @@ class ServerLog(root: File, name: String) {
     }
 
     companion object {
-        private const val TAG = "agent-basics-mcp"
+        private const val TAG = "assistant-mcp"
 
         /** Per generation. Tiny on purpose — see the class comment. */
         private const val MAX_BYTES = 10L * 1024

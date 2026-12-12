@@ -28,8 +28,8 @@ import androidx.core.content.ContextCompat
 import io.github.ealang.agentbasicsmcp.mcp.McpServer
 import io.github.ealang.agentbasicsmcp.mcp.apps.Locator
 import io.github.ealang.agentbasicsmcp.mcp.files.FileFolder
-import io.github.ealang.agentbasicsmcp.ui.AgentBasicsMcpApp
-import io.github.ealang.agentbasicsmcp.ui.AgentBasicsMcpTheme
+import io.github.ealang.agentbasicsmcp.ui.AssistantMcpApp
+import io.github.ealang.agentbasicsmcp.ui.AssistantMcpTheme
 import io.github.ealang.agentbasicsmcp.ui.Grant
 import io.github.ealang.agentbasicsmcp.ui.PageActions
 import io.github.ealang.agentbasicsmcp.ui.UiState
@@ -114,8 +114,8 @@ class MainActivity : ComponentActivity(), PageActions {
         bump()
 
         setContent {
-            AgentBasicsMcpTheme {
-                ui.value?.let { AgentBasicsMcpApp(it, pickedFolder.value, this) }
+            AssistantMcpTheme {
+                ui.value?.let { AssistantMcpApp(it, pickedFolder.value, this) }
             }
         }
     }

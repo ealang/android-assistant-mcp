@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit
  */
 object SessionExplorer {
 
-    private const val TAG = "agent-basics-mcp"
+    private const val TAG = "assistant-mcp"
 
     private val main = Handler(Looper.getMainLooper())
 

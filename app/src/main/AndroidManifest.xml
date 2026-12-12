@@ -76,14 +76,14 @@
         <!-- DayNight: the platform's own pieces follow the system dark
              setting, the way the Compose theme already does. Without a theme
              the window, the system bars and the platform AlertDialog come
-             out of the light default beside a dark page. Theme.AgentBasicsMcp is
+             out of the light default beside a dark page. Theme.AssistantMcp is
              that theme minus its action bar, which would put the app label
              above the page's own title as a second one. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/launcher_label"
-            android:theme="@style/Theme.AgentBasicsMcp">
+            android:theme="@style/Theme.AssistantMcp">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

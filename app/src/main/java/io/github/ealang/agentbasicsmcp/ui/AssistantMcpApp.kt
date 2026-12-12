@@ -62,7 +62,7 @@ internal val FEATURES = listOf(
  * waiting for its name. Whatever the page does goes through [actions].
  */
 @Composable
-fun AgentBasicsMcpApp(state: UiState, picked: Uri?, actions: PageActions) {
+fun AssistantMcpApp(state: UiState, picked: Uri?, actions: PageActions) {
     // Grants and counters change with no event to hear, so look again.
     LaunchedEffect(Unit) {
         while (true) {

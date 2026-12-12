@@ -21,7 +21,7 @@ import org.json.JSONObject
  */
 object ProviderExplorer {
 
-    private const val TAG = "agent-basics-mcp"
+    private const val TAG = "assistant-mcp"
     private const val DEFAULT_LIMIT = 50
     private const val MAX_CELL = 300
 

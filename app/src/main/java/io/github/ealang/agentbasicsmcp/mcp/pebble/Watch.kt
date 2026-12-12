@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object Watch {
 
-    private const val TAG = "AgentBasicsMcpWatch"
+    private const val TAG = "AssistantMcpWatch"
     const val COREAPP_PACKAGE = "coredevices.coreapp"
 
     private const val ACTION_SEND = "com.getpebble.action.app.SEND"

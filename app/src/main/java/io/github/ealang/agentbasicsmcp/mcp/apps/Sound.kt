@@ -33,7 +33,7 @@ import kotlin.math.min
  */
 object Sound {
 
-    private const val TAG = "AgentBasicsMcpSound"
+    private const val TAG = "AssistantMcpSound"
     const val MAX_SECONDS = 300L
     const val DEFAULT_SECONDS = 30L
     const val MAX_TRACKS = 2

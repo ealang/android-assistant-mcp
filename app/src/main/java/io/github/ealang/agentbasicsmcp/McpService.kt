@@ -36,7 +36,7 @@ import io.github.ealang.agentbasicsmcp.mcp.apps.Sound
 class McpService : Service() {
 
     companion object {
-        private const val TAG = "AgentBasicsMcpService"
+        private const val TAG = "AssistantMcpService"
         /** The routine "server is up" notification. Users may block this one. */
         const val QUIET_CHANNEL_ID = "agent-basics-mcp-server-quiet"
         /** Trouble, for users who have blocked the quiet channel — see [show]. */
@@ -503,7 +503,7 @@ class McpService : Service() {
             .setOngoing(true)
             // Its own group keeps the system's auto-bundling from stacking
             // agent notifications underneath this permanent one.
-            .setGroup("agent-basics-mcp-service")
+            .setGroup("assistant-mcp-service")
             .build()
     }
 }

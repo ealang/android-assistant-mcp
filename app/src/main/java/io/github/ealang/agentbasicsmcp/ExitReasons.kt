@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object ExitReasons {
 
-    private const val TAG = "AgentBasicsMcpExit"
+    private const val TAG = "AssistantMcpExit"
 
     private val done = AtomicBoolean(false)
 

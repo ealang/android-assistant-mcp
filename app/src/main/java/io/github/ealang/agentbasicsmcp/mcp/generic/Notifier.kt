@@ -91,7 +91,7 @@ object Notifier {
             .setAutoCancel(true)
             // The agent pile and the service's own notification are two fixed
             // groups, so the shade never stacks one under the other.
-            .setGroup("agent-basics-mcp-agent")
+            .setGroup("assistant-mcp-agent")
             // Updates replace the text without sounding again; only the first
             // post of a key alerts.
             .setOnlyAlertOnce(true)

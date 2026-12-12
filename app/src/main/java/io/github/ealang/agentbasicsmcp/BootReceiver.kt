@@ -18,7 +18,7 @@ import android.util.Log
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        Log.i("AgentBasicsMcpBoot", "Received ${intent.action}")
+        Log.i("AssistantMcpBoot", "Received ${intent.action}")
         Logs.init(context.filesDir)
         Logs.mcp.info("broadcast", intent.action)
 

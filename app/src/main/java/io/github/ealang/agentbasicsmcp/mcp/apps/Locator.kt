@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object Locator {
 
-    private const val TAG = "AgentBasicsMcpLocator"
+    private const val TAG = "AssistantMcpLocator"
     private const val FRESH_FIX_TIMEOUT_MS = 20_000L
 
     val PERMISSIONS = arrayOf(

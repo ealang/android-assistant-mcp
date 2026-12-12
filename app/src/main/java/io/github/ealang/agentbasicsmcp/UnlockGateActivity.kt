@@ -27,7 +27,7 @@ import android.util.Log
 class UnlockGateActivity : Activity() {
 
     companion object {
-        private const val TAG = "agent-basics-mcp"
+        private const val TAG = "assistant-mcp"
 
         fun launch(context: Context) {
             context.startActivity(

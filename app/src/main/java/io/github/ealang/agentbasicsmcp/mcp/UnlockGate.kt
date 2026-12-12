@@ -34,7 +34,7 @@ import io.github.ealang.agentbasicsmcp.UnlockGateActivity
  */
 object UnlockGate {
 
-    private const val TAG = "agent-basics-mcp"
+    private const val TAG = "assistant-mcp"
     private const val TIMEOUT_MS = 120_000L
 
     private val handler = Handler(Looper.getMainLooper())

@@ -21,7 +21,7 @@ import org.json.JSONObject
  */
 object AppTools {
 
-    private const val TAG = "AgentBasicsMcpServer"
+    private const val TAG = "AssistantMcpServer"
 
     fun specs(context: Context): List<ToolSpec> {
         val getLocation = ToolSpec(

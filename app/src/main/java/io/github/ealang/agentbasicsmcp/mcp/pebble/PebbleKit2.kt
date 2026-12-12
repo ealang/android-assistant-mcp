@@ -52,7 +52,7 @@ import kotlin.concurrent.withLock
  */
 object PebbleKit2 {
 
-    private const val TAG = "AgentBasicsMcpPebbleKit2"
+    private const val TAG = "AssistantMcpPebbleKit2"
 
     /** The intent action CoreApp's PebbleKit 2 service is exported under. */
     private const val SERVICE_ACTION = "io.rebble.pebblekit2.SEND_DATA_TO_WATCH"

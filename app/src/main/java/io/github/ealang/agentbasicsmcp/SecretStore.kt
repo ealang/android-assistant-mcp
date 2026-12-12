@@ -169,7 +169,7 @@ class SecretStore(context: Context) {
             }
         }
 
-        private const val TAG = "agent-basics-mcp"
+        private const val TAG = "assistant-mcp"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "agent-basics-mcp-secrets"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

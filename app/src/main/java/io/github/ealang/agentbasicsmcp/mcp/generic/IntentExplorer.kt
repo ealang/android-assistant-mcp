@@ -36,7 +36,7 @@ import org.xmlpull.v1.XmlPullParser
  */
 object IntentExplorer {
 
-    private const val TAG = "agent-basics-mcp"
+    private const val TAG = "assistant-mcp"
     private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
 
     // ------------------------------------------------------------- inspect

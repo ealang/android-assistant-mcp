@@ -262,7 +262,7 @@ class McpServer(
         spec.featureKey == null || featureEnabled(spec.featureKey)
 
     companion object {
-        private const val TAG = "AgentBasicsMcpServer"
+        private const val TAG = "AssistantMcpServer"
         private const val FALLBACK_PROTOCOL = "2025-11-25"
         const val MCP_PATH = "/mcp"
         const val FILES_PATH = "/files"
@@ -571,7 +571,7 @@ class McpServer(
                     .put("capabilities", JSONObject().put("tools", JSONObject()))
                     .put(
                         "serverInfo",
-                        JSONObject().put("name", "android-agent-basics-mcp").put("version", "0.1"),
+                        JSONObject().put("name", "android-assistant-mcp").put("version", "0.1"),
                     )
                     .put("instructions", INSTRUCTIONS),
             )

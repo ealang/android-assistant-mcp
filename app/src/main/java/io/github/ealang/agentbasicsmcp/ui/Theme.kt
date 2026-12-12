@@ -16,7 +16,7 @@ import androidx.compose.ui.platform.LocalContext
  * Below 12 the stock baseline palette — nobody is choosing brand colors here.
  */
 @Composable
-fun AgentBasicsMcpTheme(content: @Composable () -> Unit) {
+fun AssistantMcpTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current

@@ -84,7 +84,7 @@ class PebbleKit2ListenerService : Service() {
     }
 
     private companion object {
-        const val TAG = "AgentBasicsMcpPk2In"
+        const val TAG = "AssistantMcpPk2In"
         const val ACTION_RECEIVE_DATA = "ACTION_RECEIVE_DATA_FROM_WATCH"
         const val ACTION_APP_OPENED = "APP_OPENED"
         const val ACTION_APP_CLOSED = "APP_CLOSED"

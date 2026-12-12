@@ -351,7 +351,7 @@ class FileStore(context: Context) : ServedFiles {
     }
 
     companion object {
-        private const val TAG = "AgentBasicsMcpFiles"
+        private const val TAG = "AssistantMcpFiles"
 
         /** The folder that is always there. */
         const val TMP = "tmp"

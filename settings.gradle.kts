@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "android-agent-basics-mcp"
+rootProject.name = "android-assistant-mcp"
 include(":app")

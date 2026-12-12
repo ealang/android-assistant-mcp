@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit
  */
 object MediaExplorer {
 
-    private const val TAG = "agent-basics-mcp"
+    private const val TAG = "assistant-mcp"
 
     /** The action Auto and Wear query for; compat services register it too. */
     private const val SERVICE_ACTION = "android.media.browse.MediaBrowserService"

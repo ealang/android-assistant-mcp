@@ -36,7 +36,7 @@ data class Endpoint(val kind: String, val address: String, val iface: String)
  */
 object Networks {
 
-    private const val TAG = "AgentBasicsMcpNetworks"
+    private const val TAG = "AssistantMcpNetworks"
 
     /** The explicit spelling of "every IPv4 interface". */
     const val ALL_IPV4 = "0.0.0.0"
