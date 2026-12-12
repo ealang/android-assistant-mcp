@@ -6,7 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import io.github.ealang.assistantmcp.MainActivity
+import io.github.ealang.assistantmcp.NotificationTextActivity
 import io.github.ealang.assistantmcp.R
 
 /**
@@ -37,6 +37,8 @@ object Notifier {
      */
     private const val ID = 2000
 
+    private const val MAX_CHARS = 20_000
+
     fun post(
         context: Context,
         key: String,
@@ -44,6 +46,12 @@ object Notifier {
         text: String,
         alert: Boolean,
     ): Pair<String, Boolean> {
+        // The text travels to the dialog inside the tap's intent, and an
+        // intent is a binder transaction with a hard size limit.
+        if (title.length + text.length > MAX_CHARS) {
+            return "FAILED: title and text together are limited to $MAX_CHARS characters." to true
+        }
+
         val manager = context.getSystemService(NotificationManager::class.java)
         ensureChannels(manager)
 
@@ -68,10 +76,12 @@ object Notifier {
             manager.cancel(key, ID)
         }
 
+        // A tap opens the whole text in a dialog: the shade shows only so
+        // much of a long one.
         val open = PendingIntent.getActivity(
             context,
             0,
-            Intent(context, MainActivity::class.java),
+            NotificationTextActivity.intent(context, key, title, text),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 

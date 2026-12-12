@@ -118,6 +118,18 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- What a tap on an agent notification opens: its title and whole
+             text in a dialog. The window is transparent, so the dialog sits
+             over whatever was on screen. Its own task (the empty affinity)
+             keeps a tap from dragging the app's page forward underneath, and
+             that task stays out of Recents. -->
+        <activity
+            android:name=".NotificationTextActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Empty listener; enabling it in Settings > Notification access is
              what authorizes MediaSessionManager.getActiveSessions — the route
              into media sessions whose apps block stranger connections to their

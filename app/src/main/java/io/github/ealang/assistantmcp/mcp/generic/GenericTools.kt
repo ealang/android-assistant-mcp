@@ -299,7 +299,7 @@ object GenericTools {
             featureKey = "notifications",
             definition = JSONObject()
                 .put("name", "post_notification")
-                .put("description", "Show a text notification in the phone's notification shade. Posting again with the same key replaces that notification: silently at the same level, with a sound if raised to alert. Tapping it opens the Assistant MCP app.")
+                .put("description", "Show a text notification in the phone's notification shade. Posting again with the same key replaces that notification: silently at the same level, with a sound if raised to alert. The shade shortens a long text; tapping the notification opens a popup with the title and the whole text, scrollable.")
                 .put(
                     "inputSchema",
                     JSONObject().put("type", "object").put(
