@@ -3,6 +3,7 @@ package io.github.ealang.assistantmcp.mcp.pebble
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.Closeable
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -47,10 +48,21 @@ object WatchInbox {
         val events = ArrayDeque<Event>()
         /** Lost to [CAPACITY] since the last read. */
         var dropped = 0
+        val arrived = lock.newCondition()
+        val sending = ReentrantLock()
+        var reader: Claim? = null
+        var sender: Claim? = null
+        var users = 0
+
+        fun discardOlderThan(maxAgeMs: Long) {
+            val oldest = SystemClock.elapsedRealtime() - maxAgeMs
+            while (events.isNotEmpty() && (maxAgeMs == 0L || events.first().elapsedMs < oldest)) {
+                events.removeFirst()
+            }
+        }
     }
 
     private val lock = ReentrantLock()
-    private val arrived = lock.newCondition()
     private val queues = HashMap<String, Queue>()
 
     /** [tuples] only for a message. */
@@ -63,70 +75,88 @@ object WatchInbox {
                 queue.dropped++
             }
             queue.events.addLast(event)
-            arrived.signalAll()
+            queue.arrived.signalAll()
         }
     }
 
+    fun take(uuid: String, maxAgeMs: Long, waitMs: Long): JSONObject? =
+        Claim(uuid.lowercase(), read = true, write = false).use { it.take(waitMs, maxAgeMs) }
+
+    fun sender(uuid: String) = Claim(uuid.lowercase(), read = false, write = true)
+
+    fun stream(uuid: String, maxAgeMs: Long) =
+        Claim(uuid.lowercase(), read = true, write = true, backlogMs = maxAgeMs)
+
     /**
-     * Everything queued for [uuid] no older than [maxAgeMs], removed from the
-     * queue, with the count dropped for space since the last read. With
-     * nothing to return, waits up to [waitMs] for the first event to arrive
-     * and returns as soon as one does.
-     *
-     * Events older than [maxAgeMs] are discarded here and not counted as
-     * dropped: the caller asked not to see them.
-     *
-     * One reader at a time, across all watchapps, and the latest has it: a
-     * [claim] wakes whichever reader is waiting, and that one returns null
-     * at once, taking nothing. Taking an event is the only copy of it
-     * leaving, so this is what keeps a reader nobody is listening to any
-     * more from taking events meant for the one that replaced it.
-     *
-     * A single read claims as it goes. A reader that comes back for more
-     * claims once and passes the same [claim] each time, and gets null from
-     * the moment anyone else has claimed.
+     * One reader and one sender per UUID. A stream claims both atomically;
+     * replacing either ends both. Separate send and receive calls can coexist.
+     * Keep the queue (and its send lock) until even displaced callers finish.
      */
-    fun take(uuid: String, maxAgeMs: Long, waitMs: Long, claim: Long = claim()): JSONObject? {
-        val key = uuid.lowercase()
-        lock.withLock {
-            val mine = claim
-            var remaining = TimeUnit.MILLISECONDS.toNanos(waitMs)
-            while (true) {
-                if (reader != mine) return null
-                val queue = queues[key]
-                if (queue != null) {
-                    val oldest = SystemClock.elapsedRealtime() - maxAgeMs
-                    while (queue.events.firstOrNull()?.let { it.elapsedMs < oldest } == true) {
-                        queue.events.removeFirst()
-                    }
-                    if (queue.events.isNotEmpty() || queue.dropped > 0 || remaining <= 0) {
-                        queues.remove(key)
-                        return render(queue.events, queue.dropped)
-                    }
-                } else if (remaining <= 0) {
-                    return render(emptyList(), 0)
+    class Claim internal constructor(
+        private val key: String,
+        read: Boolean,
+        write: Boolean,
+        backlogMs: Long? = null,
+    ) : Closeable {
+        private var closed = false
+        private val queue: Queue
+
+        init {
+            lock.withLock {
+                queue = queues.getOrPut(key) { Queue() }
+                queue.users++
+                if (read) queue.reader?.detach()
+                if (write) queue.sender?.detach()
+                if (read) queue.reader = this
+                if (write) queue.sender = this
+                // A stream's cutoff applies once, before launch, not on its first read.
+                if (backlogMs != null) queue.discardOlderThan(backlogMs)
+            }
+        }
+
+        /** Under lock. A displaced caller closing later cannot evict its successor. */
+        private fun detach() {
+            if (queue.reader === this) {
+                queue.reader = null
+                queue.arrived.signalAll()
+            }
+            if (queue.sender === this) queue.sender = null
+        }
+
+        override fun close() = lock.withLock {
+            if (!closed) {
+                closed = true
+                detach()
+                queue.users--
+                if (queue.users == 0 && queue.events.isEmpty() && queue.dropped == 0) {
+                    queues.remove(key)
                 }
-                remaining = arrived.awaitNanos(remaining)
+            }
+        }
+
+        /** Only this UUID waits for a message already in flight. Never hold the inbox lock over IPC. */
+        fun <T : Any> send(block: () -> T): T? = queue.sending.withLock {
+            if (lock.withLock { queue.sender === this }) block() else null
+        }
+
+        /** Null if replaced, without consuming the replacement reader's events. */
+        fun take(waitMs: Long, maxAgeMs: Long? = null): JSONObject? {
+            lock.withLock {
+                var remaining = TimeUnit.MILLISECONDS.toNanos(waitMs)
+                while (queue.reader === this) {
+                    if (maxAgeMs != null) queue.discardOlderThan(maxAgeMs)
+                    if (queue.events.isNotEmpty() || queue.dropped > 0 || remaining <= 0) {
+                        val batch = render(queue.events, queue.dropped)
+                        queue.events.clear()
+                        queue.dropped = 0
+                        return batch
+                    }
+                    remaining = queue.arrived.awaitNanos(remaining)
+                }
+                return null
             }
         }
     }
-
-    /** Becomes the reader, ending whichever read is waiting. */
-    fun claim(): Long = lock.withLock {
-        arrived.signalAll()
-        ++reader
-    }
-
-    /** Gives up [claim] if it is still the reader's, ending its own waiting read. */
-    fun release(claim: Long) = lock.withLock {
-        if (reader == claim) {
-            reader++
-            arrived.signalAll()
-        }
-    }
-
-    /** Counts claims; the latest is the reader. Under [lock]. */
-    private var reader = 0L
 
     private fun render(events: Collection<Event>, dropped: Int): JSONObject {
         val out = JSONArray()

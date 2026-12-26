@@ -54,6 +54,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -201,7 +202,12 @@ class McpServer(
                         }
                     }
                     route("$FILES_PATH/{...}") { handle { files(call) } }
-                    webSocket(STREAM_PATH) { pebble(this) }
+                    webSocket(STREAM_PATH) {
+                        // Keep acquisition and cleanup together even if the client
+                        // disconnects while a blocking launch is in progress.
+                        val socket = this
+                        withContext(Dispatchers.IO) { pebble(socket) }
+                    }
                     route("{...}") {
                         handle {
                             json(
@@ -435,13 +441,13 @@ class McpServer(
      * A WebSocket to one watchapp, for a script that talks with it faster
      * than a tool call per message allows. The query carries app, the
      * watchapp's UUID, and optionally max_age_seconds, as the receive tool
-     * takes it but defaulting to 0. Connecting opens the app on the watch.
+     * takes it but defaulting to 0. Connecting opens the app unless launch=false.
      * Text frames, one JSON object each:
      *
      *  - in: {"id": any, "tuples": [...]}, one AppMessage, sent in the order
      *    received and answered {"type": "ack", "id"} or
      *    {"type": "failed", "id", "error"}
-     *  - out: {"type": "ready"} once the app is open
+     *  - out: {"type": "ready"} once subscribed (and open if launching)
      *  - out: {"type": "events", "events": [...], "dropped": n} as the
      *    watchapp speaks, in pebblekit2_receive_messages' form
      *  - out: {"type": "closed", "error"} before the server ends the stream
@@ -472,9 +478,12 @@ class McpServer(
                     ?: return end("max_age_seconds must be a whole number, 0 or more.")
             }
         }
-        val opening = withContext(Dispatchers.IO) {
-            watch.open(app, maxAge.coerceAtMost(PebbleTools.MAX_AGE_CEILING_S) * 1000)
+        val launch = when (call.request.queryParameters["launch"]) {
+            null, "true" -> true
+            "false" -> false
+            else -> return end("launch must be true or false.")
         }
+        val opening = watch.open(app, maxAge.coerceAtMost(PebbleTools.MAX_AGE_CEILING_S) * 1000, launch)
         val stream = when (opening) {
             is WatchStreams.Opening.Ready -> opening.stream
             is WatchStreams.Opening.Refused -> {
@@ -483,7 +492,7 @@ class McpServer(
             }
         }
         log.info("watch stream opened", app)
-        val events = socket.launch(Dispatchers.IO) {
+        val events = socket.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             while (true) {
                 val batch = runInterruptible { stream.next() } ?: break
                 say("events") {
@@ -495,6 +504,7 @@ class McpServer(
         }
         try {
             say("ready")
+            events.start()
             for (frame in socket.incoming) {
                 if (frame !is Frame.Text) continue
                 val message = try {
@@ -507,7 +517,7 @@ class McpServer(
                 val why = if (tuples == null) {
                     "give tuples, an array of {key, type, value}. Nothing was sent."
                 } else {
-                    withContext(Dispatchers.IO) { stream.send(tuples) }
+                    stream.send(tuples)
                 }
                 say(if (why == null) "ack" else "failed") {
                     message.opt("id")?.let { put("id", it) }

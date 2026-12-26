@@ -81,7 +81,7 @@ pebblekit2_launch_and_send
   for example: "FAILED: the watch acknowledged 11 of 30 messages.
   Message 12 failed: the time allowed ran out before it was sent.
   Nothing after it was sent."
-- One send runs at a time, across all watchapps. A newer send call
+- One send runs at a time per watchapp. A newer send to the same app
   stops one still working through its array: that call returns the
   same error with "a newer send took over" as the reason, and its
   count of acknowledged messages is exact.
@@ -114,10 +114,9 @@ returns
   Nothing is lost between calls. Keep the wait shorter than the
   caller's own request timeout: a caller that gives up first can lose
   the event that arrives next.
-- One caller reads at a time, across all watchapps. A newer
-  `pebblekit2_receive_messages` call, waiting or not, or a stream
-  connecting, ends a call that is waiting, which returns "FAILED: a
-  newer caller took over." No event is lost to that.
+- One caller reads at a time per watchapp. A new receive call or stream
+  for the same UUID ends a waiting read with "FAILED: a newer caller
+  took over." No event is lost to that.
 - `max_age_seconds`, default an hour, discards older events instead of
   returning them.
 - The queue is memory only and holds 1024 events per watchapp. `dropped`
@@ -149,9 +148,13 @@ JSON object.
 < {"type": "events", "events": [...], "dropped": 0}
 ```
 
-- Connecting opens the watchapp if it is not open, as
-  `pebblekit2_launch_and_send` does. `ready` follows once it can
-  receive messages.
+- Connecting opens the watchapp by default (`launch=true`), as
+  `pebblekit2_launch_and_send` does.
+- Append `&launch=false` to listen without opening the watchapp.
+  `ready` means subscribed, not that the app is running. No opening
+  event is synthesized. For an app that may already be open,
+  `pebblekit2_watch_state` reports what is running.
+- `ready` precedes any queued events. Use the socket itself for replies.
 - A frame with `tuples` is one message, sent once. The answer echoes
   its `id`: `ack` when the watch acknowledged it, otherwise
   `{"type": "failed", "id": 1, "error": "..."}`. The stream stays open
@@ -159,19 +162,16 @@ JSON object.
 - `events` frames carry what `pebblekit2_receive_messages` returns,
   from the same queue, pushed as events arrive.
 - The watchapp closing does not close the stream. An `app_closed`
-  event arrives, sends answer `failed` until the app is open again,
-  and `app_opened` says when it is. The stream does not reopen it;
-  reconnecting does.
+  event is best-effort. Sends while closed fail rather than queueing
+  or reopening the app. `app_opened` reports the next opening.
 - `max_age_seconds` in the query, default 0: events queued before
   connecting are discarded unless this allows them.
 - `{"type": "closed", "error": "..."}` is the last frame before the
-  server closes the socket: the watchapp did not open, no watch is
-  connected, or "a newer caller took over."
-- The stream is the one reader and the one sender while it lasts.
-  Connecting ends a `pebblekit2_receive_messages` call that is waiting
-  and stops a `pebblekit2_` send at its next message. A later
-  `pebblekit2_` send or receive call, or a newer stream, closes this
-  one.
+  server closes the socket, for example on launch failure or takeover.
+- A stream owns both reading and sending for its UUID. It replaces
+  a waiting receive or a send at its next message. A new send,
+  receive or stream for that UUID ends this stream. Different UUIDs
+  can stay subscribed simultaneously.
 - The server pings every 15 seconds and closes a connection that does
   not answer.
 

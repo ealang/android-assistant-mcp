@@ -7,11 +7,11 @@ import java.io.Closeable
 /** Where the server's /pebblekit2/send_receive route gets its streams. */
 interface WatchStreams {
     /**
-     * Opens a stream to the watchapp [app], starting the app on the watch
-     * unless it is already running. Events already waiting are kept only if
+     * Opens a stream to the watchapp [app], starting it only if [launch] is true
+     * and it is not already running. Events already waiting are kept only if
      * no older than [maxAgeMs]. Blocks for as long as the launch takes.
      */
-    fun open(app: String, maxAgeMs: Long): Opening
+    fun open(app: String, maxAgeMs: Long, launch: Boolean): Opening
 
     sealed interface Opening {
         class Ready(val stream: WatchStream) : Opening

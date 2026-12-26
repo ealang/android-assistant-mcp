@@ -82,7 +82,7 @@ object PebbleTools {
                             "sent in order, each after the watch acknowledged the one " +
                             "before. All are checked before any is sent. The first that " +
                             "is not acknowledged ends the call and the rest are not sent. " +
-                            "One send runs at a time: a newer one stops this one at " +
+                            "One send runs at a time per watchapp: a newer one stops this one at " +
                             "its next message.",
                     ),
                 )
@@ -216,7 +216,7 @@ object PebbleTools {
                         "so each event is returned once. Events are held in memory only, at " +
                         "most ${WatchInbox.CAPACITY} per watchapp; dropped counts those lost to that " +
                         "limit since the last read. Nothing queued is an empty list, not " +
-                        "an error. One caller reads at a time: a newer one ends a call " +
+                        "an error. One caller reads at a time per watchapp: a newer one ends a call " +
                         "that is waiting, with an error. " +
                         "The watch was already told each message arrived, " +
                         "whether or not anything reads it. " +

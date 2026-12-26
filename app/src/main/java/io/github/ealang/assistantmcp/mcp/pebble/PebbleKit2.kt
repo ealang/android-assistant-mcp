@@ -19,10 +19,7 @@ import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 /**
  * The requests this app makes of PebbleKit 2, CoreApp's newer companion
@@ -224,7 +221,7 @@ object PebbleKit2 {
      * [timeoutMs] bounds the sending as a whole, counted from the first
      * send; a message whose turn comes after it is not sent.
      *
-     * One sender at a time, across all watchapps, and the latest has it: a
+     * One sender at a time per watchapp, and the latest has it: a
      * call arriving stops the one before it at its next message, and ends
      * a [Session]. A message already with the watch is waited for first, so
      * the two never overlap.
@@ -245,27 +242,25 @@ object PebbleKit2 {
         messages: List<JSONArray>,
         launch: Boolean,
         timeoutMs: Long,
-    ): Delivery = linked(context) { link ->
-        val mine = becomeSender()
-        if (launch) {
-            when (val launched = open(link, context, uuid)) {
-                Launch.Running -> Unit
-                is Launch.Failed -> return@linked Delivery.NotLaunched(launched.why)
-            }
-        }
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        messages.forEachIndexed { i, tuples ->
-            val cause = sending.withLock {
-                val left = deadline - SystemClock.elapsedRealtime()
-                when {
-                    left <= 0 -> Send.Failed("the time allowed ran out before it was sent.")
-                    senders.get() != mine -> Send.Failed("a newer send took over.")
-                    else -> send(link, uuid, tuples, left.coerceAtMost(REQUEST_TIMEOUT_MS))
+    ): Delivery = WatchInbox.sender(uuid).use { claim ->
+        linked(context) { link ->
+            if (launch) {
+                when (val launched = open(link, context, uuid)) {
+                    Launch.Running -> Unit
+                    is Launch.Failed -> return@linked Delivery.NotLaunched(launched.why)
                 }
             }
-            if (cause != Send.Acknowledged) return@linked Delivery.Stopped(i, cause)
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            messages.forEachIndexed { i, tuples ->
+                val cause = claim.send {
+                    val left = deadline - SystemClock.elapsedRealtime()
+                    if (left <= 0) Send.Failed("the time allowed ran out before it was sent.")
+                    else send(link, uuid, tuples, left.coerceAtMost(REQUEST_TIMEOUT_MS))
+                } ?: Send.Failed("a newer send took over.")
+                if (cause != Send.Acknowledged) return@linked Delivery.Stopped(i, cause)
+            }
+            Delivery.Acknowledged
         }
-        Delivery.Acknowledged
     }
 
     /**
@@ -288,60 +283,25 @@ object PebbleKit2 {
         }
     }
 
-    /**
-     * One binding to CoreApp kept for many sends to one watchapp, where
-     * [deliver] binds per call. The caller closes it.
-     *
-     * It is the sender from the moment it is made until another sender
-     * arrives, a [deliver] call or a newer session. [lost] is called then,
-     * once, and every later [send] fails.
-     */
+    /** A passive stream need not bind to CoreApp until it actually sends. */
     class Session internal constructor(
         private val context: Context,
         private val uuid: String,
-        private val lost: () -> Unit,
+        private val claim: WatchInbox.Claim,
     ) : Closeable {
-        private val link = Link(context).also { it.open() }
-        private val mine = becomeSender().also { sessions += this }
+        private val binding = lazy { Link(context).also { it.open() } }
 
-        internal fun displaced() {
-            if (sessions.remove(this)) lost()
-        }
+        fun open(): Launch = open(binding.value, context, uuid)
 
-        /** Starts the app unless the watch already has it running. */
-        fun open(): Launch = open(link, context, uuid)
-
-        /** One message, sent once. */
-        fun send(tuples: JSONArray): Send = sending.withLock {
-            if (senders.get() != mine) {
-                Send.Failed("a newer send took over.")
-            } else {
-                send(link, uuid, tuples, REQUEST_TIMEOUT_MS)
-            }
-        }
+        fun send(tuples: JSONArray): Send = claim.send {
+            send(binding.value, uuid, tuples, REQUEST_TIMEOUT_MS)
+        } ?: Send.Failed("a newer send took over.")
 
         override fun close() {
-            sessions -= this
-            link.close()
+            claim.close()
+            if (binding.isInitialized()) binding.value.close()
         }
     }
-
-    fun session(context: Context, uuid: String, lost: () -> Unit) = Session(context, uuid, lost)
-
-    /** Counts senders, a [deliver] call or a [Session] each; the latest is the sender. */
-    private val senders = AtomicLong()
-
-    /** The sessions that have not been displaced or closed. */
-    private val sessions = CopyOnWriteArrayList<Session>()
-
-    private fun becomeSender(): Long {
-        val mine = senders.incrementAndGet()
-        sessions.forEach { it.displaced() }
-        return mine
-    }
-
-    /** Held for one message at a time, from the send to the watch's answer. */
-    private val sending = ReentrantLock()
 
     /** Whether any connected watch reports [uuid] as its running app. */
     private fun running(context: Context, uuid: String): Boolean {

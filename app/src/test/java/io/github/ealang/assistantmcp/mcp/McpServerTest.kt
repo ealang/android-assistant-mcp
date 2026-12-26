@@ -6,6 +6,7 @@ import io.github.ealang.assistantmcp.mcp.files.FileTools
 import io.github.ealang.assistantmcp.mcp.files.ServedFile
 import io.github.ealang.assistantmcp.mcp.files.ServedFiles
 import io.github.ealang.assistantmcp.mcp.pebble.PebbleTools
+import io.github.ealang.assistantmcp.mcp.pebble.WatchInbox
 import io.github.ealang.assistantmcp.mcp.pebble.WatchStream
 import io.github.ealang.assistantmcp.mcp.pebble.WatchStreams
 import org.json.JSONArray
@@ -236,13 +237,60 @@ class McpServerTest {
     fun `connecting opens the watchapp and says ready`() {
         val client = Client()
         assertEquals("ready", client.next().getString("type"))
-        assertEquals(listOf(APP to 0L), watch.opened)
+        assertEquals(listOf(Triple(APP, 0L, true)), watch.opened)
     }
 
     @Test
     fun `max_age_seconds is passed on in milliseconds`() {
         Client("&max_age_seconds=30").next()
-        assertEquals(listOf(APP to 30_000L), watch.opened)
+        assertEquals(listOf(Triple(APP, 30_000L, true)), watch.opened)
+    }
+
+    @Test
+    fun `a passive stream subscribes without launching and gives ready before backlog`() {
+        val events = JSONArray().put(JSONObject().put("type", "app_opened"))
+        watch.events.put(JSONObject().put("events", events).put("dropped", 0))
+        val client = Client("&launch=false&max_age_seconds=5")
+        assertEquals("ready", client.next().getString("type"))
+        assertEquals(listOf(Triple(APP, 5_000L, false)), watch.opened)
+        assertEquals(events.toString(), client.next().getJSONArray("events").toString())
+        watch.answers += listOf("app closed", null)
+        repeat(2) { client.say(JSONObject().put("tuples", JSONArray())) }
+        assertEquals("failed", client.next().getString("type"))
+        assertEquals("ack", client.next().getString("type"))
+        assertEquals(1, watch.opened.size)
+    }
+
+    @Test
+    fun `two passive sockets coexist and takeover closes only the matching one`() {
+        val other = "00000000-0000-4000-8000-000000000002"
+        watch.useInbox = true
+        val first = Client("&launch=false")
+        assertEquals("ready", first.next().getString("type"))
+        val second = Client("&launch=false", app = other)
+        assertEquals("ready", second.next().getString("type"))
+
+        WatchInbox.put(APP, WatchInbox.Kind.OPENED)
+        WatchInbox.put(other, WatchInbox.Kind.CLOSED)
+        assertEquals("app_opened", first.next().getJSONArray("events").getJSONObject(0).getString("type"))
+        assertEquals("app_closed", second.next().getJSONArray("events").getJSONObject(0).getString("type"))
+
+        WatchInbox.sender(APP).use {
+            assertEquals("closed", first.next().getString("type"))
+            first.awaitClose()
+        }
+        WatchInbox.put(other, WatchInbox.Kind.OPENED)
+        assertEquals("app_opened", second.next().getJSONArray("events").getJSONObject(0).getString("type"))
+        second.say(JSONObject().put("tuples", JSONArray()))
+        assertEquals("ack", second.next().getString("type"))
+    }
+
+    @Test
+    fun `a misspelled launch flag never opens an app`() {
+        val client = Client("&launch=flase")
+        assertEquals("launch must be true or false.", client.next().getString("error"))
+        client.awaitClose()
+        assertTrue(watch.opened.isEmpty())
     }
 
     @Test
@@ -339,14 +387,14 @@ class McpServerTest {
     private fun tuple(key: Int) = JSONObject().put("key", key).put("type", "string").put("value", "x")
 
     /** A WebSocket client on the stream route, its text frames queued as they arrive. */
-    private inner class Client(query: String = "", bearer: String? = token) : WebSocket.Listener {
+    private inner class Client(query: String = "", bearer: String? = token, app: String = APP) : WebSocket.Listener {
         private val frames = LinkedBlockingQueue<String>()
         private val closed = CountDownLatch(1)
         private val partial = StringBuilder()
 
         val socket: WebSocket = http.newWebSocketBuilder()
             .apply { if (bearer != null) header("Authorization", "Bearer $bearer") }
-            .buildAsync(URI("ws://127.0.0.1:$port/pebblekit2/send_receive?app=$APP$query"), this)
+            .buildAsync(URI("ws://127.0.0.1:$port/pebblekit2/send_receive?app=$app$query"), this)
             .get(5, TimeUnit.SECONDS)
 
         fun say(message: Any) {
@@ -376,9 +424,11 @@ class McpServerTest {
 
     /** A watch that does what the test says and remembers what it was asked. */
     private class FakeWatch : WatchStreams, WatchStream {
-        val opened = CopyOnWriteArrayList<Pair<String, Long>>()
+        val opened = CopyOnWriteArrayList<Triple<String, Long, Boolean>>()
         val sent = CopyOnWriteArrayList<JSONArray>()
         val closed = CountDownLatch(1)
+
+        var useInbox = false
 
         /** Set to have [open] refuse. */
         var refusal: String? = null
@@ -389,10 +439,16 @@ class McpServerTest {
         /** What [next] hands out, or [TAKEN_OVER]. */
         val events = LinkedBlockingQueue<JSONObject>()
 
-        override fun open(app: String, maxAgeMs: Long): WatchStreams.Opening {
+        override fun open(app: String, maxAgeMs: Long, launch: Boolean): WatchStreams.Opening {
             refusal?.let { return WatchStreams.Opening.Refused(it) }
-            opened += app to maxAgeMs
-            return WatchStreams.Opening.Ready(this)
+            opened += Triple(app, maxAgeMs, launch)
+            if (!useInbox) return WatchStreams.Opening.Ready(this)
+            val claim = WatchInbox.stream(app, maxAgeMs)
+            return WatchStreams.Opening.Ready(object : WatchStream {
+                override fun next() = claim.take(60_000)
+                override fun send(tuples: JSONArray) = if (claim.send { true } == true) null else "replaced"
+                override fun close() = claim.close()
+            })
         }
 
         override fun send(tuples: JSONArray): String? {
