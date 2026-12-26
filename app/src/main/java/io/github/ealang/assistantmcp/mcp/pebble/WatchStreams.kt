@@ -16,8 +16,7 @@ interface WatchStreams {
     sealed interface Opening {
         class Ready(val stream: WatchStream) : Opening
 
-        /** [why] is one sentence for the caller. */
-        class Refused(val why: String) : Opening
+        class Refused(val problem: WatchFailure) : Opening
     }
 }
 
@@ -27,7 +26,7 @@ interface WatchStreams {
  */
 interface WatchStream : Closeable {
     /** Sends one AppMessage, once. Null when the watch acknowledged it, else why not. */
-    fun send(tuples: JSONArray): String?
+    fun send(tuples: JSONArray): WatchFailure?
 
     /**
      * Waits for the watchapp's next events and returns them in the form

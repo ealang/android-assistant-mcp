@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import io.github.ealang.assistantmcp.mcp.apps.Clock
 import io.github.ealang.assistantmcp.mcp.apps.Locator
 import io.github.ealang.assistantmcp.mcp.pebble.Watch
+import io.github.ealang.assistantmcp.mcp.pebble.WatchCode
+import io.github.ealang.assistantmcp.mcp.pebble.WatchFailure
 
 /**
  * The checks that can be made before acting, all in one place.
@@ -49,13 +51,20 @@ object Preflight {
             null
         }
 
-    fun watch(context: Context): String? = when {
-        !installed(context, Watch.COREAPP_PACKAGE) ->
-            "the Pebble companion app is not installed on the phone. Nothing was sent."
-        !Watch.connected(context) ->
-            "no watch is connected. Ask the user to check it is paired, switched on, " +
-                "and in range. Nothing was sent."
-        else -> null
+    fun watch(context: Context): String? = watchProblem(context)?.why
+
+    fun watchProblem(context: Context, requireWatch: Boolean = true): WatchFailure? {
+        pebbleApp(context)?.let {
+            return WatchFailure(WatchCode.CONFIGURATION, if (requireWatch) "$it Nothing was sent." else it)
+        }
+        if (requireWatch && !Watch.connected(context)) {
+            return WatchFailure(
+                WatchCode.UNAVAILABLE,
+                "no watch is connected. Ask the user to check it is paired, switched on, " +
+                    "and in range. Nothing was sent.",
+            )
+        }
+        return null
     }
 
     fun location(context: Context): String? = when {

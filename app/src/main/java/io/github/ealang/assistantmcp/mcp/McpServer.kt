@@ -14,6 +14,8 @@ import io.github.ealang.assistantmcp.mcp.files.UploadCut
 import io.github.ealang.assistantmcp.mcp.generic.GenericTools
 import io.github.ealang.assistantmcp.mcp.pebble.PebbleStreams
 import io.github.ealang.assistantmcp.mcp.pebble.PebbleTools
+import io.github.ealang.assistantmcp.mcp.pebble.WatchCode
+import io.github.ealang.assistantmcp.mcp.pebble.WatchFailure
 import io.github.ealang.assistantmcp.mcp.pebble.WatchStreams
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -56,6 +58,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -446,11 +449,11 @@ class McpServer(
      *
      *  - in: {"id": any, "tuples": [...]}, one AppMessage, sent in the order
      *    received and answered {"type": "ack", "id"} or
-     *    {"type": "failed", "id", "error"}
+     *    {"type": "failed", "id", "code", "error"}
      *  - out: {"type": "ready"} once subscribed (and open if launching)
      *  - out: {"type": "events", "events": [...], "dropped": n} as the
      *    watchapp speaks, in pebblekit2_receive_messages' form
-     *  - out: {"type": "closed", "error"} before the server ends the stream
+     *  - out: {"type": "closed", "code", "error"} before the server ends the stream
      *
      * The same switch as the PebbleKit tools turns it off.
      */
@@ -462,33 +465,39 @@ class McpServer(
         suspend fun say(type: String, fill: JSONObject.() -> Unit = {}) =
             socket.send(Frame.Text(JSONObject().put("type", type).apply(fill).toString()))
 
-        suspend fun end(why: String) {
-            say("closed") { put("error", why) }
+        fun JSONObject.describe(problem: WatchFailure) {
+            put("code", problem.code.name)
+            put("error", problem.why)
+        }
+
+        suspend fun end(problem: WatchFailure) {
+            say("closed") { describe(problem) }
             socket.close()
         }
 
         if (!featureEnabled(PebbleTools.FEATURE)) {
-            return end("the user has switched the PebbleKit tools off in the Assistant MCP app.")
+            val reason = "the user has switched the PebbleKit tools off in the Assistant MCP app."
+            return end(WatchFailure(WatchCode.CONFIGURATION, reason))
         }
         val maxAge = call.request.queryParameters["max_age_seconds"].let { given ->
             if (given == null) {
                 0
             } else {
                 given.toLongOrNull()?.takeIf { it >= 0 }
-                    ?: return end("max_age_seconds must be a whole number, 0 or more.")
+                    ?: return end(WatchFailure(WatchCode.BAD_REQUEST, "max_age_seconds must be a whole number, 0 or more."))
             }
         }
         val launch = when (call.request.queryParameters["launch"]) {
             null, "true" -> true
             "false" -> false
-            else -> return end("launch must be true or false.")
+            else -> return end(WatchFailure(WatchCode.BAD_REQUEST, "launch must be true or false."))
         }
         val opening = watch.open(app, maxAge.coerceAtMost(PebbleTools.MAX_AGE_CEILING_S) * 1000, launch)
         val stream = when (opening) {
             is WatchStreams.Opening.Ready -> opening.stream
             is WatchStreams.Opening.Refused -> {
-                log.warn("watch stream refused", opening.why)
-                return end(opening.why)
+                log.warn("watch stream refused", opening.problem.why)
+                return end(opening.problem)
             }
         }
         log.info("watch stream opened", app)
@@ -500,7 +509,7 @@ class McpServer(
                     put("dropped", batch.getInt("dropped"))
                 }
             }
-            end("a newer caller took over.")
+            end(WatchFailure(WatchCode.SUPERSEDED, "a newer caller took over."))
         }
         try {
             say("ready")
@@ -510,19 +519,24 @@ class McpServer(
                 val message = try {
                     JSONObject(frame.readText())
                 } catch (e: JSONException) {
-                    say("failed") { put("error", "that frame is not a JSON object. Nothing was sent.") }
+                    say("failed") {
+                        describe(WatchFailure(WatchCode.BAD_REQUEST, "that frame is not a JSON object. Nothing was sent."))
+                    }
                     continue
                 }
                 val tuples = message.optJSONArray("tuples")
-                val why = if (tuples == null) {
-                    "give tuples, an array of {key, type, value}. Nothing was sent."
+                val problem = if (tuples == null) {
+                    WatchFailure(WatchCode.BAD_REQUEST, "give tuples, an array of {key, type, value}. Nothing was sent.")
                 } else {
                     stream.send(tuples)
                 }
-                say(if (why == null) "ack" else "failed") {
+                // Stop the event pump before the final failed/closed pair.
+                if (problem?.fatal == true) events.cancelAndJoin()
+                say(if (problem == null) "ack" else "failed") {
                     message.opt("id")?.let { put("id", it) }
-                    why?.let { put("error", it) }
+                    if (problem != null) describe(problem)
                 }
+                if (problem?.fatal == true) return end(problem)
             }
         } finally {
             events.cancel()
@@ -614,21 +628,24 @@ class McpServer(
                 // permission-guarded component is exactly how that happens,
                 // and the exception text is a finding worth returning.
                 val spec = byName[name]
-                val (text, isError) = try {
+                val result = try {
                     when {
-                        spec == null -> "No such tool: $name" to true
+                        spec == null -> ToolResult("No such tool: $name", true)
                         // Checked at dispatch too, not just in tools/list:
                         // clients cache the list, so a tool switched off after
                         // the handshake still arrives here by name.
-                        !enabled(spec) ->
-                            "FAILED: the user has switched this tool off in the " +
-                                "Assistant MCP app." to true
+                        !enabled(spec) -> ToolResult(
+                            "FAILED: the user has switched this tool off in the Assistant MCP app.",
+                            true,
+                            spec.disabledCode?.let { JSONObject().put("code", it) },
+                        )
                         else -> spec.handler(args)
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "Tool $name threw", t)
-                    "FAILED: ${t.javaClass.simpleName}: ${t.message ?: "no detail"}" to true
+                    ToolResult("FAILED: ${t.javaClass.simpleName}: ${t.message ?: "no detail"}", true)
                 }
+                val (text, isError) = result
                 // The high-level line: which tool, on what — never the full
                 // payload. The subject is whichever argument names the thing
                 // acted on, and most tools have exactly one of these keys.
@@ -648,7 +665,8 @@ class McpServer(
                             "content",
                             JSONArray().put(JSONObject().put("type", "text").put("text", text)),
                         )
-                        .put("isError", isError),
+                        .put("isError", isError)
+                        .put("structuredContent", result.structuredContent),
                 )
             }
 

@@ -11,6 +11,7 @@ import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import io.github.ealang.assistantmcp.mcp.pebble.WatchCode.*
 import io.rebble.pebblekit2.common.SendDataCallback
 import io.rebble.pebblekit2.common.UniversalRequestResponse
 import org.json.JSONArray
@@ -60,7 +61,6 @@ object PebbleKit2 {
     /** Also the key a listener's ACK or NACK goes back under. */
     internal const val KEY_TRANSMISSION_RESULTS = "TRANSMISSION_RESULTS"
     internal const val KEY_RESULT_TYPE = "TYPE"
-    private const val KEY_RESULT_MESSAGE = "MESSAGE"
     private const val ACTION_START_APP = "START_APP"
     private const val ACTION_STOP_APP = "STOP_APP"
     private const val ACTION_SEND_DATA = "SEND_DATA_TO_WATCH"
@@ -99,23 +99,14 @@ object PebbleKit2 {
         /** The watch reported the app running. */
         data object Running : Launch
         /** Not running. [why] is one sentence written for the calling model to repeat. */
-        data class Failed(val why: String) : Launch
+        data class Failed(val why: String, val code: WatchCode = UNAVAILABLE) : Launch
     }
 
     /** What CoreApp answered to a send. */
     sealed interface Send {
         /** The watch acknowledged delivery. Delivery, not understanding. */
         data object Acknowledged : Send
-        /** Not delivered. [why] is one sentence written for the calling model to repeat. */
-        data class Failed(val why: String) : Send
-        /**
-         * Not delivered because CoreApp has no session for the watchapp:
-         * closed, not installed, another app in front — or open, and not one
-         * that names this app as its companion, which CoreApp answers the
-         * same way. Kept apart from [Failed] because the caller is told
-         * what to look at.
-         */
-        data object NotOpen : Send
+        data class Failed(val problem: WatchFailure) : Send
     }
 
     sealed interface Stop {
@@ -130,27 +121,28 @@ object PebbleKit2 {
      * says why not — most often that the watch never reported it, which is what
      * an app the watch does not have looks like.
      */
-    fun start(context: Context, uuid: String): Launch = linked(context) { start(it, uuid) }
+    fun start(context: Context, uuid: String): Launch = Link(context).use { start(it, uuid) }
 
     private fun start(link: Link, uuid: String): Launch {
-        val reply = link.request(action(ACTION_START_APP, uuid))
+        val service = link.bind { return Launch.Failed(it.why, it.code) }
+        val reply = link.request(service, action(ACTION_START_APP, uuid))
             ?: return Launch.Failed("the Pebble app did not answer the launch request.")
         return when (val answer = interpret("START", uuid, reply)) {
             Answer.Success -> Launch.Running
             Answer.Malformed -> Launch.Failed("the Pebble app did not understand the launch request.")
             Answer.NoWatch -> Launch.Failed("no watch is connected.")
-            is Answer.Failure -> Launch.Failed(
-                when (answer.type) {
-                    "FAILED_TIMEOUT" -> "the watch did not report the app running within 10s."
-                    else -> "the Pebble app did not start the app."
-                },
-            )
+            is Answer.Failure -> when (answer.types.first()) {
+                "FAILED_TIMEOUT" -> Launch.Failed("the watch did not report the app running within 10s.")
+                "FAILED_NO_PERMISSIONS" -> Launch.Failed("the Pebble app refused permission to launch.", CONFIGURATION)
+                else -> Launch.Failed("the Pebble app did not start the app.")
+            }
         }
     }
 
-    fun stop(context: Context, uuid: String): Stop = linked(context) { link ->
-        val reply = link.request(action(ACTION_STOP_APP, uuid))
-            ?: return@linked Stop.Failed("the Pebble app did not answer the stop request.")
+    fun stop(context: Context, uuid: String): Stop = Link(context).use { link ->
+        val service = link.bind { return@use Stop.Failed(it.why) }
+        val reply = link.request(service, action(ACTION_STOP_APP, uuid))
+            ?: return@use Stop.Failed("the Pebble app did not answer the stop request.")
         when (interpret("STOP", uuid, reply)) {
             Answer.Success -> Stop.Accepted
             Answer.Malformed -> Stop.Failed("the Pebble app did not understand the stop request.")
@@ -159,58 +151,37 @@ object PebbleKit2 {
         }
     }
 
-    /**
-     * One AppMessage to [uuid], sent once, waiting no longer than
-     * [timeoutMs] for the answer. [tuples] is the normalised form
-     * [Watch.toWire] produces, so it is known to fit the wire format.
-     *
-     * Unlike the classic send this always comes back with an answer, and a
-     * send to an app that is not running is one of them rather than silence.
-     */
-    private fun send(link: Link, uuid: String, tuples: JSONArray, timeoutMs: Long): Send {
+    /** Only binding can be retried. After request(), silence is ambiguous. */
+    private fun send(link: Link, uuid: String, tuples: JSONArray, deadline: Long? = null): Send {
+        val service = link.bind { return Send.Failed(it.unsent()) }
+        val left = deadline?.let { it - SystemClock.elapsedRealtime() } ?: REQUEST_TIMEOUT_MS
+        if (left <= 0) return Send.Failed(WatchFailure(UNAVAILABLE, "the time allowed ran out before it was sent."))
         val data = action(ACTION_SEND_DATA, uuid).apply {
             putBundle(KEY_DATA_DICTIONARY, toDictionary(tuples))
         }
-        val reply = link.request(data, timeoutMs)
+        val reply = link.request(service, data, left.coerceAtMost(REQUEST_TIMEOUT_MS))
             ?: return Send.Failed(
-                if (timeoutMs < REQUEST_TIMEOUT_MS) {
-                    "the time allowed ran out before the watch answered. It may or may not have arrived."
-                } else {
-                    "the Pebble app did not answer the send request."
-                },
+                WatchFailure(DELIVERY_UNKNOWN, "the Pebble app did not answer. The message may or may not have arrived."),
             )
-        return when (val answer = interpret("SEND", uuid, reply)) {
-            Answer.Success -> Send.Acknowledged
-            Answer.Malformed -> Send.Failed("the Pebble app did not understand the send request.")
-            Answer.NoWatch -> Send.Failed("no watch is connected.")
-            is Answer.Failure -> when (answer.type) {
-                "FAILED_DIFFERENT_APP_OPEN" -> Send.NotOpen
-                "FAILED_WATCH_NACKED" ->
-                    Send.Failed("NACK — the watch received the message and refused it.")
-                "FAILED_NO_PERMISSIONS" -> Send.Failed(
-                    "the Pebble app refused the send. The watchapp must name this app's " +
-                        "package (${link.packageName}) as its Android companion, and the " +
-                        "user must allow it in the Pebble app if asked.",
-                )
-                "FAILED_TIMEOUT" -> Send.Failed(
-                    "no answer from the watch within 10s. The message may or may not have arrived.",
-                )
-                else -> Send.Failed("the Pebble app did not send the message.")
-            }
+        val problem = when (val answer = interpret("SEND", uuid, reply)) {
+            Answer.Success -> return Send.Acknowledged
+            Answer.Malformed -> WatchFailure(DELIVERY_UNKNOWN, "the Pebble app returned an unreadable answer.")
+            Answer.NoWatch -> WatchFailure(UNAVAILABLE, "no watch is connected.")
+            is Answer.Failure -> sendFailure(answer.types)
         }
+        return Send.Failed(problem)
     }
 
     sealed interface Delivery {
         /** The watch acknowledged every message, in order. */
         data object Acknowledged : Delivery
         /** The watch never reported the app running; nothing was sent. */
-        data class NotLaunched(val why: String) : Delivery
+        data class NotLaunched(val problem: WatchFailure) : Delivery
         /**
          * The watch acknowledged the first [acknowledged] messages. The next
-         * one ended as [cause], never [Send.Acknowledged], and nothing after
-         * it was sent.
+         * one ended as [cause], and nothing after it was sent.
          */
-        data class Stopped(val acknowledged: Int, val cause: Send) : Delivery
+        data class Stopped(val acknowledged: Int, val cause: WatchFailure) : Delivery
     }
 
     /**
@@ -243,21 +214,19 @@ object PebbleKit2 {
         launch: Boolean,
         timeoutMs: Long,
     ): Delivery = WatchInbox.sender(uuid).use { claim ->
-        linked(context) { link ->
+        Link(context).use session@{ link ->
+            link.bind { return@session Delivery.Stopped(0, it.unsent()) }
             if (launch) {
                 when (val launched = open(link, context, uuid)) {
                     Launch.Running -> Unit
-                    is Launch.Failed -> return@linked Delivery.NotLaunched(launched.why)
+                    is Launch.Failed -> return@session Delivery.NotLaunched(WatchFailure(launched.code, launched.why))
                 }
             }
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
             messages.forEachIndexed { i, tuples ->
-                val cause = claim.send {
-                    val left = deadline - SystemClock.elapsedRealtime()
-                    if (left <= 0) Send.Failed("the time allowed ran out before it was sent.")
-                    else send(link, uuid, tuples, left.coerceAtMost(REQUEST_TIMEOUT_MS))
-                } ?: Send.Failed("a newer send took over.")
-                if (cause != Send.Acknowledged) return@linked Delivery.Stopped(i, cause)
+                val result = claim.send { send(link, uuid, tuples, deadline) }
+                    ?: Send.Failed(WatchFailure(SUPERSEDED, "a newer send took over."))
+                if (result is Send.Failed) return@session Delivery.Stopped(i, result.problem)
             }
             Delivery.Acknowledged
         }
@@ -289,17 +258,20 @@ object PebbleKit2 {
         private val uuid: String,
         private val claim: WatchInbox.Claim,
     ) : Closeable {
-        private val binding = lazy { Link(context).also { it.open() } }
+        private val link = Link(context)
 
-        fun open(): Launch = open(binding.value, context, uuid)
+        fun open(): Launch {
+            link.bind { return Launch.Failed(it.why, it.code) }
+            return open(link, context, uuid)
+        }
 
         fun send(tuples: JSONArray): Send = claim.send {
-            send(binding.value, uuid, tuples, REQUEST_TIMEOUT_MS)
-        } ?: Send.Failed("a newer send took over.")
+            send(link, uuid, tuples)
+        } ?: Send.Failed(WatchFailure(SUPERSEDED, "a newer send took over."))
 
         override fun close() {
             claim.close()
-            if (binding.isInitialized()) binding.value.close()
+            link.close()
         }
     }
 
@@ -448,30 +420,24 @@ object PebbleKit2 {
      * Blocks the calling thread, which must not be the main thread: the
      * binding callbacks arrive there.
      */
-    private class Link(private val context: Context) {
-        private val connection = Connection()
-        private var service: UniversalRequestResponse? = null
+    private class Link(context: Context) : Closeable {
+        private val binding = ServiceBinding { Connection(context) }
 
-        val packageName: String get() = context.packageName
-
-        fun open() {
-            val intent = Intent(SERVICE_ACTION).setPackage(Watch.COREAPP_PACKAGE)
-            if (!context.bindService(intent, connection, Context.BIND_AUTO_CREATE)) {
-                Log.w(TAG, "CoreApp has no PebbleKit 2 service to bind")
-                return
+        inline fun bind(failed: (WatchFailure) -> Nothing): UniversalRequestResponse {
+            val service = try {
+                binding.acquire()
+            } catch (e: SecurityException) {
+                Log.w(TAG, "PebbleKit 2 service binding denied", e)
+                failed(WatchFailure(CONFIGURATION, "permission to connect to the Pebble app was denied."))
             }
-            service = connection.await(BIND_TIMEOUT_MS)
-            if (service == null) {
-                Log.w(TAG, "CoreApp's PebbleKit 2 service did not bind within $BIND_TIMEOUT_MS ms")
-            }
+            return service ?: failed(WatchFailure.binding)
         }
 
-        /**
-         * Asks and waits for the callback. Null when CoreApp never answered:
-         * nothing bound, the binding died, or no answer within [timeoutMs].
-         */
-        fun request(data: Bundle, timeoutMs: Long = REQUEST_TIMEOUT_MS): Bundle? {
-            val bound = service ?: return null
+        fun request(
+            bound: UniversalRequestResponse,
+            data: Bundle,
+            timeoutMs: Long = REQUEST_TIMEOUT_MS,
+        ): Bundle? {
             return try {
                 val reply = Reply()
                 bound.request(data, reply)
@@ -480,78 +446,78 @@ object PebbleKit2 {
                 }
             } catch (e: RemoteException) {
                 Log.w(TAG, "PebbleKit 2 request failed", e)
+                binding.close()
                 null
             }
         }
 
-        fun close() {
-            // Documented as required even when bindService returned false.
-            try {
-                context.unbindService(connection)
-            } catch (e: IllegalArgumentException) {
-                Log.w(TAG, "PebbleKit 2 connection was already gone", e)
-            }
-        }
-    }
-
-    /** Runs [block] with one binding, opened before it and released after. */
-    private inline fun <T> linked(context: Context, block: (Link) -> T): T {
-        val link = Link(context)
-        try {
-            link.open()
-            return block(link)
-        } finally {
-            link.close()
-        }
+        override fun close() = binding.close()
     }
 
     private sealed interface Answer {
         data object Success : Answer
-        /** No results bundle at all: CoreApp did not recognise the request. */
+        /** No results bundle at all. */
         data object Malformed : Answer
         data object NoWatch : Answer
-        /** [type] is CoreApp's result kind for the first watch that failed. */
-        data class Failure(val type: String?) : Answer
+        /** One result per watch. Missing or unknown kinds are not proof of non-delivery. */
+        data class Failure(val types: List<String?>) : Answer
     }
 
     /**
      * CoreApp answers with one result per watch it tried. Any watch reporting
-     * success is enough; otherwise the first failure is reported. The kind
-     * and CoreApp's own message go to logcat.
+     * success is enough. Otherwise preserve every failure: an unavailable
+     * watch does not make an unanswered send on another watch safe to repeat.
      */
     private fun interpret(what: String, uuid: String, reply: Bundle): Answer {
         val results = reply.getBundle(KEY_TRANSMISSION_RESULTS) ?: return Answer.Malformed
-        val perWatch = results.keySet().mapNotNull { results.getBundle(it) }
-        if (perWatch.isEmpty()) return Answer.NoWatch
-        if (perWatch.any { it.getString(KEY_RESULT_TYPE) == "SUCCESS" }) {
+        val types = results.keySet().map { results.getBundle(it)?.getString(KEY_RESULT_TYPE) }
+        if (types.isEmpty() || types.all { it == "FAILED_WATCH_NOT_CONNECTED" }) return Answer.NoWatch
+        if ("SUCCESS" in types) {
             Log.i(TAG, "$what $uuid: success")
             return Answer.Success
         }
-        val first = perWatch.first()
-        val type = first.getString(KEY_RESULT_TYPE)
-        Log.w(TAG, "$what $uuid: $type ${first.getString(KEY_RESULT_MESSAGE) ?: ""}")
-        return if (type == "FAILED_WATCH_NOT_CONNECTED") Answer.NoWatch else Answer.Failure(type)
+        Log.w(TAG, "$what $uuid: $types")
+        return Answer.Failure(types)
     }
 
-    private class Connection : ServiceConnection {
+    private class Connection(private val context: Context) :
+        ServiceConnection, ServiceBinding.Attempt<UniversalRequestResponse> {
         private val settled = CountDownLatch(1)
-        private val service = AtomicReference<UniversalRequestResponse?>()
 
-        fun await(timeoutMs: Long): UniversalRequestResponse? {
-            settled.await(timeoutMs, TimeUnit.MILLISECONDS)
-            return service.get()
+        @Volatile
+        override var current: UniversalRequestResponse? = null
+            private set
+
+        override fun connect() {
+            val intent = Intent(SERVICE_ACTION).setPackage(Watch.COREAPP_PACKAGE)
+            if (!context.bindService(intent, this, Context.BIND_AUTO_CREATE)) {
+                Log.w(TAG, "CoreApp has no PebbleKit 2 service to bind")
+            } else if (!settled.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                Log.w(TAG, "PebbleKit 2 service did not bind within $BIND_TIMEOUT_MS ms")
+            }
+        }
+
+        override fun close() {
+            // Required even when bindService returned false.
+            try {
+                context.unbindService(this)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "PebbleKit 2 connection was already gone", e)
+            }
         }
 
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service.set(binder?.let(UniversalRequestResponse.Stub::asInterface))
+            current = binder?.let(UniversalRequestResponse.Stub::asInterface)
             settled.countDown()
         }
 
-        override fun onServiceDisconnected(name: ComponentName?) = Unit
+        override fun onServiceDisconnected(name: ComponentName?) {
+            current = null
+            settled.countDown()
+        }
 
-        override fun onNullBinding(name: ComponentName?) = settled.countDown()
-
-        override fun onBindingDied(name: ComponentName?) = settled.countDown()
+        override fun onNullBinding(name: ComponentName?) = onServiceDisconnected(name)
+        override fun onBindingDied(name: ComponentName?) = onServiceDisconnected(name)
     }
 
     private class Reply : SendDataCallback.Stub() {

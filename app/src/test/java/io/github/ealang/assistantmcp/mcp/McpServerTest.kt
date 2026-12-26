@@ -5,10 +5,14 @@ import io.github.ealang.assistantmcp.mcp.files.FileProblem
 import io.github.ealang.assistantmcp.mcp.files.FileTools
 import io.github.ealang.assistantmcp.mcp.files.ServedFile
 import io.github.ealang.assistantmcp.mcp.files.ServedFiles
+import io.github.ealang.assistantmcp.mcp.pebble.PebbleKit2
 import io.github.ealang.assistantmcp.mcp.pebble.PebbleTools
+import io.github.ealang.assistantmcp.mcp.pebble.WatchCode
+import io.github.ealang.assistantmcp.mcp.pebble.WatchFailure
 import io.github.ealang.assistantmcp.mcp.pebble.WatchInbox
 import io.github.ealang.assistantmcp.mcp.pebble.WatchStream
 import io.github.ealang.assistantmcp.mcp.pebble.WatchStreams
+import io.github.ealang.assistantmcp.mcp.pebble.sendFailure
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -58,6 +62,12 @@ class McpServerTest {
         tool("echo", featureKey = null) { args -> args.optString("text") to false },
         tool("guarded", featureKey = "guarded_feature") { "ran" to false },
         tool("broken", featureKey = null) { throw IllegalStateException("boom") },
+        ToolSpec("batch", "guarded_feature", JSONObject().put("name", "batch"), WatchCode.CONFIGURATION.name) {
+            PebbleTools.deliveryResult(
+                PebbleKit2.Delivery.Stopped(2, sendFailure(listOf("FAILED_TIMEOUT"))),
+                batchSize = 5, launch = false,
+            )
+        },
     )
 
     private val server = McpServer(
@@ -143,7 +153,7 @@ class McpServerTest {
 
     @Test
     fun `tools list leaves out a switched-off tool`() {
-        assertEquals(listOf("echo", "guarded", "broken"), listedTools())
+        assertEquals(listOf("echo", "guarded", "broken", "batch"), listedTools())
         off += "guarded_feature"
         assertEquals(listOf("echo", "broken"), listedTools())
     }
@@ -152,7 +162,20 @@ class McpServerTest {
     fun `a tool call returns the handler's text`() {
         val result = call("echo", JSONObject().put("text", "hello"))
         assertEquals("hello", text(result))
+        assertFalse(result.has("structuredContent"))
         assertFalse(result.getBoolean("isError"))
+    }
+
+    @Test
+    fun `a failed batch preserves the text and reports the acknowledged prefix and code`() {
+        val result = call("batch")
+        assertTrue(result.getBoolean("isError"))
+        assertTrue(text(result).startsWith("FAILED: the watch acknowledged 2 of 5 messages. Message 3 failed:"))
+        val data = result.getJSONObject("structuredContent")
+        assertEquals(2, data.getInt("acknowledged"))
+        assertEquals("DELIVERY_UNKNOWN", data.getString("code"))
+        off += "guarded_feature"
+        assertEquals("CONFIGURATION", call("batch").getJSONObject("structuredContent").getString("code"))
     }
 
     @Test
@@ -254,7 +277,7 @@ class McpServerTest {
         assertEquals("ready", client.next().getString("type"))
         assertEquals(listOf(Triple(APP, 5_000L, false)), watch.opened)
         assertEquals(events.toString(), client.next().getJSONArray("events").toString())
-        watch.answers += listOf("app closed", null)
+        watch.answers += listOf(WatchFailure(WatchCode.UNAVAILABLE, "app closed"), null)
         repeat(2) { client.say(JSONObject().put("tuples", JSONArray())) }
         assertEquals("failed", client.next().getString("type"))
         assertEquals("ack", client.next().getString("type"))
@@ -288,17 +311,20 @@ class McpServerTest {
     @Test
     fun `a misspelled launch flag never opens an app`() {
         val client = Client("&launch=flase")
-        assertEquals("launch must be true or false.", client.next().getString("error"))
+        val frame = client.next()
+        assertEquals("BAD_REQUEST", frame.getString("code"))
+        assertEquals("launch must be true or false.", frame.getString("error"))
         client.awaitClose()
         assertTrue(watch.opened.isEmpty())
     }
 
     @Test
     fun `a refused opening is explained and the stream ends`() {
-        watch.refusal = "no watch is connected."
+        watch.refusal = WatchFailure(WatchCode.UNAVAILABLE, "no watch is connected.")
         val client = Client()
         val frame = client.next()
         assertEquals("closed", frame.getString("type"))
+        assertEquals("UNAVAILABLE", frame.getString("code"))
         assertEquals("no watch is connected.", frame.getString("error"))
         client.awaitClose()
     }
@@ -307,7 +333,9 @@ class McpServerTest {
     fun `a stream is refused when the PebbleKit tools are off`() {
         off += PebbleTools.FEATURE
         val client = Client()
-        assertEquals("closed", client.next().getString("type"))
+        val frame = client.next()
+        assertEquals("closed", frame.getString("type"))
+        assertEquals("CONFIGURATION", frame.getString("code"))
         client.awaitClose()
         assertTrue(watch.opened.isEmpty())
     }
@@ -316,7 +344,7 @@ class McpServerTest {
     fun `sends are answered in order with the caller's ids`() {
         val client = Client()
         client.next()
-        watch.answers += listOf(null, "NACK")
+        watch.answers += listOf(null, WatchFailure(WatchCode.REJECTED, "NACK"))
         client.say(JSONObject().put("id", 7).put("tuples", JSONArray().put(tuple(1))))
         client.say(JSONObject().put("id", "b").put("tuples", JSONArray().put(tuple(2))))
 
@@ -327,6 +355,7 @@ class McpServerTest {
         assertEquals("failed", second.getString("type"))
         assertEquals("b", second.getString("id"))
         assertEquals("NACK", second.getString("error"))
+        assertEquals("REJECTED", second.getString("code"))
         assertEquals(listOf(1, 2), watch.sent.map { it.getJSONObject(0).getInt("key") })
     }
 
@@ -335,10 +364,44 @@ class McpServerTest {
         val client = Client()
         client.next()
         client.say(JSONObject().put("id", 1))
-        assertEquals("failed", client.next().getString("type"))
+        val frame = client.next()
+        assertEquals("failed", frame.getString("type"))
+        assertEquals("BAD_REQUEST", frame.getString("code"))
+        assertEquals(1, frame.getInt("id"))
         client.say("not json")
-        assertEquals("failed", client.next().getString("type"))
+        assertEquals("BAD_REQUEST", client.next().getString("code"))
         assertTrue(watch.sent.isEmpty())
+    }
+
+    @Test
+    fun `exhausted binding fails the message by id then closes and releases the stream`() {
+        val client = Client("&launch=false")
+        assertEquals("ready", client.next().getString("type"))
+        watch.answers += listOf(WatchFailure.binding.unsent())
+        client.say(JSONObject().put("id", 42).put("tuples", JSONArray()))
+        val failed = client.next()
+        assertEquals("failed", failed.getString("type"))
+        assertEquals(42, failed.getInt("id"))
+        assertEquals("UNAVAILABLE", failed.getString("code"))
+        assertTrue(failed.getString("error").contains("not sent"))
+        val closed = client.next()
+        assertEquals("closed", closed.getString("type"))
+        assertEquals("UNAVAILABLE", closed.getString("code"))
+        client.awaitClose()
+        assertTrue(watch.closed.await(5, TimeUnit.SECONDS))
+        assertEquals(1, watch.sent.size)
+    }
+
+    @Test
+    fun `unknown delivery is not replayed and does not close the stream`() {
+        val client = Client()
+        client.next()
+        watch.answers += listOf(sendFailure(listOf("FAILED_TIMEOUT")))
+        client.say(JSONObject().put("id", 1).put("tuples", JSONArray()))
+        assertEquals("DELIVERY_UNKNOWN", client.next().getString("code"))
+        client.say(JSONObject().put("id", 2).put("tuples", JSONArray()))
+        assertEquals("ack", client.next().getString("type"))
+        assertEquals(2, watch.sent.size)
     }
 
     @Test
@@ -361,6 +424,7 @@ class McpServerTest {
         watch.events.put(TAKEN_OVER)
         val frame = client.next()
         assertEquals("closed", frame.getString("type"))
+        assertEquals("SUPERSEDED", frame.getString("code"))
         assertEquals("a newer caller took over.", frame.getString("error"))
         client.awaitClose()
         assertTrue(watch.closed.await(5, TimeUnit.SECONDS))
@@ -431,10 +495,10 @@ class McpServerTest {
         var useInbox = false
 
         /** Set to have [open] refuse. */
-        var refusal: String? = null
+        var refusal: WatchFailure? = null
 
         /** One per send to come, null for an ACK; with none left a send is acknowledged. */
-        val answers = LinkedBlockingQueue<Optional<String>>()
+        val answers = LinkedBlockingQueue<Optional<WatchFailure>>()
 
         /** What [next] hands out, or [TAKEN_OVER]. */
         val events = LinkedBlockingQueue<JSONObject>()
@@ -446,12 +510,13 @@ class McpServerTest {
             val claim = WatchInbox.stream(app, maxAgeMs)
             return WatchStreams.Opening.Ready(object : WatchStream {
                 override fun next() = claim.take(60_000)
-                override fun send(tuples: JSONArray) = if (claim.send { true } == true) null else "replaced"
+                override fun send(tuples: JSONArray) = if (claim.send { true } == true) null else
+                    WatchFailure(WatchCode.SUPERSEDED, "replaced")
                 override fun close() = claim.close()
             })
         }
 
-        override fun send(tuples: JSONArray): String? {
+        override fun send(tuples: JSONArray): WatchFailure? {
             sent += tuples
             return answers.poll()?.orElse(null)
         }
@@ -461,7 +526,7 @@ class McpServerTest {
         override fun close() = closed.countDown()
     }
 
-    private operator fun LinkedBlockingQueue<Optional<String>>.plusAssign(answers: List<String?>) {
+    private operator fun LinkedBlockingQueue<Optional<WatchFailure>>.plusAssign(answers: List<WatchFailure?>) {
         answers.forEach { put(Optional.ofNullable(it)) }
     }
 

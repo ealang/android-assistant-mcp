@@ -56,6 +56,25 @@ Use `pebblekit2_launch_and_send` whenever the watchapp may not be open.
 It opens the app if needed and waits until it can receive messages
 before sending.
 
+### Send errors
+
+Both PebbleKit 2 send tools return the error text and `isError: true`.
+The code is in `result.structuredContent.code` for an MCP call and
+`code` on a WebSocket `failed` or `closed` frame.
+
+| Code | Meaning |
+|---|---|
+| `BAD_REQUEST` | Invalid arguments, frame or tuples. |
+| `CONFIGURATION` | Feature disabled, missing phone app or permission denied. |
+| `UNAVAILABLE` | No usable service, watch or watchapp session, or the send budget expired before dispatch. The affected message was not delivered. |
+| `REJECTED` | The watch received the message and refused it (NACK). |
+| `DELIVERY_UNKNOWN` | The message may have arrived. A repeat could deliver it twice. |
+| `SUPERSEDED` | Another caller took ownership for this UUID. |
+
+Only the connection to the phone's Pebble service is retried: two
+binding attempts at most, up to five seconds each. An AppMessage
+is submitted at most once.
+
 ### Several messages in one call
 
 Both tools take `messages` in place of `tuples`:
@@ -77,7 +96,9 @@ pebblekit2_launch_and_send
   before.
 - `timeout_seconds`, default 15, is the time allowed for the whole
   array.
-- A failure is returned as an error that says how far the sending got,
+- If a batch stops, `result.structuredContent.acknowledged` counts the
+  acknowledged prefix. The code applies to the next message only.
+  Nothing after that message was sent. The text gives the same position,
   for example: "FAILED: the watch acknowledged 11 of 30 messages.
   Message 12 failed: the time allowed ran out before it was sent.
   Nothing after it was sent."
@@ -157,8 +178,10 @@ JSON object.
 - `ready` precedes any queued events. Use the socket itself for replies.
 - A frame with `tuples` is one message, sent once. The answer echoes
   its `id`: `ack` when the watch acknowledged it, otherwise
-  `{"type": "failed", "id": 1, "error": "..."}`. The stream stays open
-  after a `failed`. Frames are sent in the order they arrive.
+  `{"type": "failed", "id": 1, "code": "REJECTED", "error": "..."}`.
+  Frames are sent in the order they arrive. An exhausted service bind
+  during a send produces `failed` with that id, then `closed`, both
+  `UNAVAILABLE`. Other message failures leave the stream open.
 - `events` frames carry what `pebblekit2_receive_messages` returns,
   from the same queue, pushed as events arrive.
 - The watchapp closing does not close the stream. An `app_closed`
@@ -166,8 +189,9 @@ JSON object.
   or reopening the app. `app_opened` reports the next opening.
 - `max_age_seconds` in the query, default 0: events queued before
   connecting are discarded unless this allows them.
-- `{"type": "closed", "error": "..."}` is the last frame before the
-  server closes the socket, for example on launch failure or takeover.
+- On launch failure or takeover, the server sends a final `closed`
+  frame before closing the socket, for example
+  `{"type": "closed", "code": "SUPERSEDED", "error": "..."}`.
 - A stream owns both reading and sending for its UUID. It replaces
   a waiting receive or a send at its next message. A new send,
   receive or stream for that UUID ends this stream. Different UUIDs

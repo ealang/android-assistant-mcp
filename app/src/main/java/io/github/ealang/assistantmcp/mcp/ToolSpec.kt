@@ -22,9 +22,23 @@ class ToolSpec(
     val featureKey: String?,
     /** The tools/list schema entry, name and inputSchema included. */
     val definition: JSONObject,
-    /** args → (text, isError). May throw; the server turns that into FAILED. */
-    val handler: (JSONObject) -> Pair<String, Boolean>,
-)
+    /** Optional machine-readable code for calls while this tool is switched off. */
+    val disabledCode: String?,
+    val handler: (JSONObject) -> ToolResult,
+) {
+    /** Text-only tools need not construct structured results. */
+    constructor(
+        name: String,
+        featureKey: String?,
+        definition: JSONObject,
+        handler: (JSONObject) -> Pair<String, Boolean>,
+    ) : this(name, featureKey, definition, null, { args ->
+        val (text, isError) = handler(args)
+        ToolResult(text, isError)
+    })
+}
+
+data class ToolResult(val text: String, val isError: Boolean, val structuredContent: JSONObject? = null)
 
 /**
  * A preflight reason turned into a tool failure, or null to carry on.

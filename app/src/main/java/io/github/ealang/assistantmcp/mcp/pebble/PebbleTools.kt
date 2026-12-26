@@ -2,6 +2,7 @@ package io.github.ealang.assistantmcp.mcp.pebble
 
 import android.content.Context
 import io.github.ealang.assistantmcp.mcp.Preflight
+import io.github.ealang.assistantmcp.mcp.ToolResult
 import io.github.ealang.assistantmcp.mcp.ToolSpec
 import io.github.ealang.assistantmcp.mcp.blocked
 import org.json.JSONArray
@@ -162,6 +163,7 @@ object PebbleTools {
 
         val sendMessage2 = ToolSpec(
             name = "pebblekit2_send_message",
+            disabledCode = WatchCode.CONFIGURATION.name,
             featureKey = FEATURE,
             definition = JSONObject()
                 .put("name", "pebblekit2_send_message")
@@ -177,11 +179,12 @@ object PebbleTools {
                 )
                 .put("inputSchema", messageArguments),
         ) { args ->
-            blocked(Preflight.watch(context)) ?: deliver(context, args, launch = false)
+            deliver(context, args, launch = false)
         }
 
         val launchAndSend2 = ToolSpec(
             name = "pebblekit2_launch_and_send",
+            disabledCode = WatchCode.CONFIGURATION.name,
             featureKey = FEATURE,
             definition = JSONObject()
                 .put("name", "pebblekit2_launch_and_send")
@@ -198,7 +201,7 @@ object PebbleTools {
                 )
                 .put("inputSchema", messageArguments),
         ) { args ->
-            blocked(Preflight.watch(context)) ?: deliver(context, args, launch = true)
+            deliver(context, args, launch = true)
         }
 
         val receiveMessages = ToolSpec(
@@ -389,80 +392,74 @@ object PebbleTools {
      * A PebbleKit 2 send: one message given as tuples or several given as
      * messages, all checked before anything is sent, then delivered in order.
      */
-    private fun deliver(context: Context, args: JSONObject, launch: Boolean): Pair<String, Boolean> =
-        withUuid(args) { uuid ->
-            val single = args.optJSONArray("tuples")
-            val several = args.optJSONArray("messages")
-            if ((single == null) == (several == null)) {
-                return "FAILED: give either tuples, an array of {key, type, value}, or " +
-                    "messages, an array of those arrays. Nothing was sent." to true
-            }
-            val timeout = if (args.has("timeout_seconds")) args.optLong("timeout_seconds", -1) else DEFAULT_SEND_TIMEOUT_S
-            if (timeout <= 0) {
-                return "FAILED: timeout_seconds must be a whole number above 0. Nothing was sent." to true
-            }
-            val given = single?.let { listOf(it) } ?: (0 until several!!.length()).map {
-                several.optJSONArray(it)
-                    ?: return "FAILED: message ${it + 1} is not an array of tuples. Nothing was sent." to true
-            }
-            if (given.isEmpty()) return "FAILED: messages is empty. Nothing was sent." to true
-            val messages = given.mapIndexed { i, tuples ->
-                when (val wire = Watch.toWire(tuples)) {
-                    is Watch.Wire.Ready -> wire.tuples
-                    is Watch.Wire.Unsendable ->
-                        return if (single != null) {
-                            malformed(wire.why)
-                        } else {
-                            "FAILED: nothing was sent — message ${i + 1}: ${wire.why}. " +
-                                "Every tuple needs key, type and value." to true
-                        }
+    private fun deliver(context: Context, args: JSONObject, launch: Boolean): ToolResult {
+        Preflight.watchProblem(context)?.let { return failure(it) }
+        fun invalid(why: String) = failure(WatchFailure(WatchCode.BAD_REQUEST, why))
+
+        val app = args.optString("app")
+        val uuid = Watch.resolve(app) ?: return invalid("\"$app\" is not a UUID. Nothing was sent.")
+        val single = args.optJSONArray("tuples")
+        val several = args.optJSONArray("messages")
+        if ((single == null) == (several == null)) {
+            return invalid(
+                "give either tuples, an array of {key, type, value}, or " +
+                    "messages, an array of those arrays. Nothing was sent.",
+            )
+        }
+        val timeout = if (args.has("timeout_seconds")) args.optLong("timeout_seconds", -1) else DEFAULT_SEND_TIMEOUT_S
+        if (timeout <= 0) return invalid("timeout_seconds must be a whole number above 0. Nothing was sent.")
+        val given = single?.let { listOf(it) } ?: (0 until several!!.length()).map {
+            several.optJSONArray(it) ?: return invalid("message ${it + 1} is not an array of tuples. Nothing was sent.")
+        }
+        if (given.isEmpty()) return invalid("messages is empty. Nothing was sent.")
+        val messages = given.mapIndexed { i, tuples ->
+            when (val wire = Watch.toWire(tuples)) {
+                is Watch.Wire.Ready -> wire.tuples
+                is Watch.Wire.Unsendable -> {
+                    val prefix = if (single != null) "not sent" else "nothing was sent — message ${i + 1}"
+                    return invalid("$prefix: ${wire.why}. Every tuple needs key, type and value.")
                 }
             }
-            val result = PebbleKit2.deliver(
-                context, uuid, messages, launch,
-                timeout.coerceAtMost(MAX_WAIT_S) * 1000,
-            )
-            val count = messages.size
-            when (result) {
-                PebbleKit2.Delivery.Acknowledged -> when {
-                    single == null ->
-                        "The watch acknowledged all $count messages, in order. That proves " +
-                            "delivery to the running app — not that the keys meant " +
-                            "anything to it." to false
+        }
+        val result = PebbleKit2.deliver(
+            context, uuid, messages, launch,
+            timeout.coerceAtMost(MAX_WAIT_S) * 1000,
+        )
+        return deliveryResult(result, if (single == null) messages.size else null, launch)
+    }
+
+    private fun failure(problem: WatchFailure, acknowledged: Int = 0) = ToolResult(
+        "FAILED: ${problem.why}", true,
+        JSONObject().put("code", problem.code.name).put("acknowledged", acknowledged),
+    )
+
+    /** A batch's code describes the first unacknowledged message, not the whole batch. */
+    internal fun deliveryResult(result: PebbleKit2.Delivery, batchSize: Int?, launch: Boolean): ToolResult =
+        when (result) {
+            PebbleKit2.Delivery.Acknowledged -> ToolResult(
+                when {
+                    batchSize != null ->
+                        "The watch acknowledged all $batchSize messages, in order. That proves " +
+                            "delivery to the running app — not that the keys meant anything to it."
                     launch ->
                         "The watchapp is open and the watch acknowledged the message. " +
-                            "That proves delivery to the running app — not that the " +
-                            "keys meant anything to it." to false
+                            "That proves delivery to the running app — not that the keys meant anything to it."
                     else ->
-                        "The watch acknowledged delivery. That proves the message " +
-                            "reached the running watchapp — not that the keys meant " +
-                            "anything to it." to false
-                }
-                is PebbleKit2.Delivery.NotLaunched ->
-                    "FAILED: ${result.why} ${if (single != null) "The message was not sent." else "Nothing was sent."}" to true
-                is PebbleKit2.Delivery.Stopped -> {
-                    val why = when (val cause = result.cause) {
-                        is PebbleKit2.Send.Failed -> cause.why
-                        else -> if (launch) {
-                            "it is not open to messages from this app. The usual reason is " +
-                                "that the watchapp does not name this app as its Android " +
-                                "companion. The message was not delivered."
-                        } else {
-                            "the app is not open on the watch, or it does not name " +
-                                "this app as its Android companion. The message was not " +
-                                "delivered. pebblekit2_launch_and_send opens it first; " +
-                                "pebblekit2_watch_state shows what is open."
-                        }
-                    }
-                    when {
-                        single == null ->
-                            "FAILED: the watch acknowledged ${result.acknowledged} of $count " +
-                                "messages. Message ${result.acknowledged + 1} failed: $why " +
-                                "Nothing after it was sent." to true
-                        launch -> "FAILED: the watchapp is running, but $why" to true
-                        else -> "FAILED: $why" to true
-                    }
-                }
+                        "The watch acknowledged delivery. That proves the message reached the " +
+                            "running watchapp — not that the keys meant anything to it."
+                },
+                false,
+            )
+            is PebbleKit2.Delivery.NotLaunched ->
+                failure(result.problem.copy(why = "${result.problem.why} Nothing was sent."))
+            is PebbleKit2.Delivery.Stopped -> {
+                val n = result.acknowledged
+                val problem = result.cause
+                if (batchSize == null) failure(problem) else failure(
+                    problem.copy(why = "the watch acknowledged $n of $batchSize messages. " +
+                        "Message ${n + 1} failed: ${problem.why} Nothing after it was sent."),
+                    n,
+                )
             }
         }
 
