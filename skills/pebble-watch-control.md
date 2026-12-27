@@ -143,8 +143,9 @@ returns
 - The queue is memory only and holds 1024 events per watchapp. `dropped`
   counts those lost to that limit since the last read. Events from
   before the app on the phone last restarted are gone.
-- The watch was told each message arrived when it was queued, whether or
-  not anything ever reads it.
+- The phone acknowledges receipt even if no caller reads the message.
+  [Cache requests](#cached-replies) appear in neither receive calls nor
+  WebSocket events.
 - `app_opened` and `app_closed` bracket a session. `app_closed` is sent
   once, best-effort: a session can end without one.
 
@@ -198,6 +199,56 @@ JSON object.
   can stay subscribed simultaneously.
 - The server pings every 15 seconds and closes a connection that does
   not answer.
+
+### Cached replies
+
+A watchapp can request a named AppMessage from the phone without a
+running script or an open WebSocket. A script registers the watchapp’s
+keys and uploads the replies ahead of time.
+
+Use the same host, port and `Authorization: Bearer <token>` as `/mcp`.
+The Pebble feature must be on. No watch needs to be connected to manage
+the cache. Both PUTs take a JSON object with `Content-Length` (max 8 MiB).
+
+```
+PUT /pebblekit2/cache/<watchapp uuid>/config
+{"request_key":10500,"response_key":10501,"status_key":10502}
+
+PUT /pebblekit2/cache/<watchapp uuid>/messages
+{"greeting/1":[{"key":10503,"type":"string","value":"Hello"}]}
+```
+
+To request this reply, the watchapp sends the string `greeting/1` under
+key `10500`. The phone ignores other tuples in that message. Cache
+replies do not take over an active stream.
+
+- **ACK** means the phone accepted the request, not that the entry
+  exists or that a reply will arrive. Invalid requests or a busy phone
+  can result in a NACK.
+- **Reply:** A separate AppMessage echoes the name under `10501`.
+  Key `10502` is a two-byte unsigned integer: `200` with the stored
+  tuples, or `404` without them if the entry is missing, expired,
+  evicted or incompatible with the current keys. These are watch
+  payload values, not HTTP responses or send error codes. Only the
+  name identifies the request, so reusing it can make late replies
+  ambiguous.
+
+Register three distinct unsigned 32-bit keys before uploading. Names
+are 1–160 UTF-8 bytes without NUL. Each value is a send-tool tuple
+array with unique keys excluding the response and status keys. Allow
+space in the watchapp’s inbox for the echoed name and status. An invalid
+batch changes nothing. Uploads replace only the named entries.
+
+Relative to `/pebblekit2/cache/<watchapp uuid>`:
+
+| Path | GET | DELETE |
+|---|---|---|
+| `/config` | Registered keys | Stop intercepting requests; keep entries |
+| `/messages` | `messages` array of `key`, JSON byte `size` and Unix `expires_at_ms` | Clear entries; keep registration |
+| `/messages/greeting%2F1` | Stored `tuples` for a percent-encoded name | Remove that entry |
+
+Registration survives restarts. Android can evict entries at any time.
+They expire 24 hours after writing; reading does not extend that time.
 
 ## PebbleKit 1 (`pebblekit_*`)
 

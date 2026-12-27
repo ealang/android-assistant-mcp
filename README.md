@@ -75,32 +75,3 @@ podcast app is *the* podcast app, the usual navigation mode, what a bare
 The app runs a plain HTTP server on the phone. The traffic is unencrypted,
 so it is meant to be reached over a VPN rather than an open network. [Tailscale](https://play.google.com/store/apps/details?id=com.tailscale.ipn)
 is recommended.
-
-### PebbleKit 2 message cache (prototype)
-
-Use authenticated HTTP at `/pebblekit2/cache/{watchapp-uuid}`, with the
-Pebble feature enabled. Management needs no connected watch. Send a JSON
-object with Content-Length (max 8 MiB) on PUT.
-
-- PUT /config: `{"request_key":10500,"response_key":10501,"status_key":10502}`
-  (three distinct unsigned AppMessage keys). GET reads it; DELETE disables
-  interception without deleting data. Registration persists across restarts.
-- PUT /messages: `{"map/0/1":[{"key":10503,"type":"string","value":"Hello"}]}`.
-  Each logical name (1–160 UTF-8 bytes, no NUL) maps to one send-tool tuple
-  array. Validate the whole batch before replacing entries, one file at a
-  time. Payload keys must be unique and exclude the two response headers.
-- GET /messages lists names, stored JSON byte counts and expiry timestamps
-  in Unix milliseconds. DELETE clears the app's data, not its registration.
-  Append a percent-encoded name to GET a single entry or DELETE it.
-
-The watch sends the name as a string under request_key. The listener
-intercepts that message instead of enqueuing it. A transport ACK means the
-lookup was queued. A separate AppMessage echoes the name under response_key
-and gives uint16 status 200 plus the stored tuples, or 404 without payload.
-A malformed request or full worker queue is NACKed. Budget for the watch's
-actual inbox including headers and handle a missing reply with a timeout.
-Other messages, streams and app events continue normally.
-
-Entries use private evictable storage and expire 24 hours after writing;
-reads do not extend that. Reads check expiry; uploads sweep old entries.
-Use a fresh name for each revision if late replies could be ambiguous.
