@@ -48,8 +48,9 @@ Tool families can be individually enabled in the app.
 - **Generic Android**
   - **Inspect** — shows what an installed app exposes.
   - **Intents** — dry-run and send intents to any app. See
-    [app launch](skills/app-launch.md) and
-    [timers and alarms](skills/alarms-and-timers.md).
+    [app launch](skills/app-launch.md),
+    [timers and alarms](skills/alarms-and-timers.md) and
+    [browser](skills/browser.md).
   - **Content providers** — read app state and call provider methods.
   - **Media** — browse, search, play and control any app with a media
     session. See [media control](skills/media-control.md) and
