@@ -299,7 +299,7 @@ object GenericTools {
             featureKey = "notifications",
             definition = JSONObject()
                 .put("name", "post_notification")
-                .put("description", "Show a text notification in the phone's notification shade. Posting again with the same key replaces that notification: silently at the same level, with a sound if raised to alert. The shade shortens a long text; tapping the notification opens a popup with the title and the whole text, scrollable.")
+                .put("description", "Show a notification in the phone's notification shade. Posting again with the same key replaces that notification: silently at the same level, with a sound if raised to alert. The shade shows plain text. Tapping opens a scrollable popup with the title and either the optional HTML or the full text.")
                 .put(
                     "inputSchema",
                     JSONObject().put("type", "object").put(
@@ -307,7 +307,8 @@ object GenericTools {
                         JSONObject()
                             .put("key", JSONObject().put("type", "string").put("description", "Identifies this notification. Reuse it to update or dismiss later."))
                             .put("title", JSONObject().put("type", "string"))
-                            .put("text", JSONObject().put("type", "string"))
+                            .put("text", JSONObject().put("type", "string").put("description", "Plain text for the shade and fallback if the HTML is unavailable."))
+                            .put("html", JSONObject().put("type", "string").put("description", "Optional static HTML for the popup, up to 5 MiB UTF-8 including images. Inline CSS and data: images only. No scripts, navigation or network access."))
                             .put("level", JSONObject().put("type", "string").put("enum", JSONArray().put("info").put("alert")).put("description", "info (default) appears silently; alert makes a sound. Neither pops up over the screen.")),
                     ).put("required", JSONArray().put("key").put("title").put("text")),
                 ),
@@ -319,12 +320,15 @@ object GenericTools {
                     key.isEmpty() -> "FAILED: key must not be empty." to true
                     level != "info" && level != "alert" ->
                         "FAILED: level must be info or alert." to true
+                    args.has("html") && args.opt("html") !is String ->
+                        "FAILED: html must be a string." to true
                     else -> Notifier.post(
                         context,
                         key,
                         args.optString("title"),
                         args.optString("text"),
                         alert = level == "alert",
+                        html = args.opt("html") as? String,
                     )
                 }
             }

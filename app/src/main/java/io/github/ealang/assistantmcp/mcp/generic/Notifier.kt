@@ -8,14 +8,15 @@ import android.content.Context
 import android.content.Intent
 import io.github.ealang.assistantmcp.NotificationTextActivity
 import io.github.ealang.assistantmcp.R
+import java.io.IOException
 
 /**
  * Agent-posted notifications in the phone's shade.
  *
  * The caller's key becomes the notification tag, which is how the platform
  * already thinks about identity: notify() with the same tag replaces the
- * previous notification in place, cancel() with it takes it down. No state
- * is kept here — the shade is the state.
+ * previous notification in place, cancel() with it takes it down. Only the
+ * optional HTML body needs storage outside the notification.
  *
  * Severity is a channel property on Android, not a per-notification one, so
  * the two levels are two channels: info at IMPORTANCE_LOW (appears silently)
@@ -39,12 +40,14 @@ object Notifier {
 
     private const val MAX_CHARS = 20_000
 
+    @Synchronized
     fun post(
         context: Context,
         key: String,
         title: String,
         text: String,
         alert: Boolean,
+        html: String?,
     ): Pair<String, Boolean> {
         // The text travels to the dialog inside the tap's intent, and an
         // intent is a binder transaction with a hard size limit.
@@ -65,13 +68,23 @@ object Notifier {
                 "Assistant MCP. They can re-enable it under Settings > Notifications." to true
         }
 
+        // Stage the new body before touching the existing notification.
+        val cache = NotificationHtml(context.cacheDir)
+        val body = try {
+            html?.let { cache.save(key, it) }
+        } catch (_: IllegalArgumentException) {
+            return "FAILED: html must be nonblank and at most 5 MiB in UTF-8." to true
+        } catch (_: IOException) {
+            return "FAILED: could not store the notification HTML." to true
+        }
+
         // A posted notification cannot move channels: notify() with the same
         // tag but a different channel keeps the old channel and only logs a
         // warning in logcat. So a level change is cancel-then-repost — which
         // is also what lets an info raised to alert actually make a sound,
         // since an in-place update never re-alerts.
-        val existing = manager.activeNotifications
-            .firstOrNull { it.id == ID && it.tag == key }
+        val active = manager.activeNotifications.filter { it.id == ID }
+        val existing = active.firstOrNull { it.tag == key }
         if (existing != null && existing.notification.channelId != channelId) {
             manager.cancel(key, ID)
         }
@@ -81,7 +94,7 @@ object Notifier {
         val open = PendingIntent.getActivity(
             context,
             0,
-            NotificationTextActivity.intent(context, key, title, text),
+            NotificationTextActivity.intent(context, key, title, text, body),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -108,11 +121,16 @@ object Notifier {
             .build()
 
         manager.notify(key, ID, notification)
+        cache.prune(key, body, active.mapNotNull { it.tag }.toSet())
         return "Notification posted." to false
     }
 
+    @Synchronized
     fun dismiss(context: Context, key: String): Pair<String, Boolean> {
-        context.getSystemService(NotificationManager::class.java).cancel(key, ID)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel(key, ID)
+        val active = manager.activeNotifications.filter { it.id == ID }
+        NotificationHtml(context.cacheDir).prune(key, null, active.mapNotNull { it.tag }.toSet())
         return "Dismissed." to false
     }
 
