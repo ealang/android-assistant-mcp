@@ -41,7 +41,7 @@ object Watch {
     private const val EXTRA_MSG_DATA = "msg_data"
 
     /** Read-only, exported by CoreApp. The one thing here that can be read back. */
-    private val STATE_URI: Uri = Uri.parse("content://com.getpebble.android.provider.basalt/state")
+    private val STATE_URI: Uri by lazy { Uri.parse("content://com.getpebble.android.provider.basalt/state") }
 
     /** How long to keep pinging a launched watchapp, and how long each ping gets. */
     private const val PING_TIMEOUT_MS = 10_000L
@@ -220,7 +220,10 @@ object Watch {
      * width is kept, and a value that does not fit it is refused rather than
      * silently truncated, which is what CoreApp would do.
      */
-    internal fun toWire(tuples: JSONArray): Wire {
+    internal fun toWire(
+        tuples: JSONArray,
+        decodeBytes: (String) -> ByteArray = { Base64.decode(it, Base64.NO_WRAP) },
+    ): Wire {
         val out = JSONArray()
         for (i in 0 until tuples.length()) {
             val t = tuples.optJSONObject(i)
@@ -257,7 +260,7 @@ object Watch {
                 }
                 "bytes" -> {
                     val decoded = try {
-                        Base64.decode(value as? String ?: "", Base64.NO_WRAP)
+                        decodeBytes(value as? String ?: "")
                     } catch (e: IllegalArgumentException) {
                         null
                     }

@@ -172,6 +172,9 @@ object PebbleKit2 {
         return Send.Failed(problem)
     }
 
+    internal fun reply(context: Context, uuid: String, wire: JSONArray): Send =
+        WatchInbox.reply(uuid) { Link(context).use { send(it, uuid, wire) } }
+
     sealed interface Delivery {
         /** The watch acknowledged every message, in order. */
         data object Acknowledged : Delivery

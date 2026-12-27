@@ -82,6 +82,10 @@ object WatchInbox {
     fun take(uuid: String, maxAgeMs: Long, waitMs: Long): JSONObject? =
         Claim(uuid.lowercase(), read = true, write = false).use { it.take(waitMs, maxAgeMs) }
 
+    // A local cache response shares the send lock, but never replaces a stream.
+    fun <T : Any> reply(uuid: String, block: () -> T): T =
+        Claim(uuid.lowercase(), read = false, write = false).use { it.reply(block) }
+
     fun sender(uuid: String) = Claim(uuid.lowercase(), read = false, write = true)
 
     fun stream(uuid: String, maxAgeMs: Long) =
@@ -138,6 +142,8 @@ object WatchInbox {
         fun <T : Any> send(block: () -> T): T? = queue.sending.withLock {
             if (lock.withLock { queue.sender === this }) block() else null
         }
+
+        internal fun <T : Any> reply(block: () -> T): T = queue.sending.withLock(block)
 
         /** Null if replaced, without consuming the replacement reader's events. */
         fun take(waitMs: Long, maxAgeMs: Long? = null): JSONObject? {

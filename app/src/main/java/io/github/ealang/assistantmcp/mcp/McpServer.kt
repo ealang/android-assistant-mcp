@@ -12,6 +12,8 @@ import io.github.ealang.assistantmcp.mcp.files.FileTools
 import io.github.ealang.assistantmcp.mcp.files.ServedFiles
 import io.github.ealang.assistantmcp.mcp.files.UploadCut
 import io.github.ealang.assistantmcp.mcp.generic.GenericTools
+import io.github.ealang.assistantmcp.mcp.pebble.MessageCache
+import io.github.ealang.assistantmcp.mcp.pebble.Watch
 import io.github.ealang.assistantmcp.mcp.pebble.PebbleStreams
 import io.github.ealang.assistantmcp.mcp.pebble.PebbleTools
 import io.github.ealang.assistantmcp.mcp.pebble.WatchCode
@@ -112,6 +114,7 @@ class McpServer(
     private val files: ServedFiles,
     /** What the watch stream route opens. */
     private val watch: WatchStreams,
+    private val cache: MessageCache,
 ) {
     // One literal address, or 0.0.0.0 for every IPv4 interface. The IPv4
     // wildcard rather than the dual-stack one: a carrier hands the phone a
@@ -205,6 +208,7 @@ class McpServer(
                         }
                     }
                     route("$FILES_PATH/{...}") { handle { files(call) } }
+                    route("$CACHE_PATH/{...}") { handle { cacheRequest(call) } }
                     webSocket(STREAM_PATH) {
                         // Keep acquisition and cleanup together even if the client
                         // disconnects while a blocking launch is in progress.
@@ -275,6 +279,7 @@ class McpServer(
         private const val FALLBACK_PROTOCOL = "2025-11-25"
         const val MCP_PATH = "/mcp"
         const val FILES_PATH = "/files"
+        const val CACHE_PATH = "/pebblekit2/cache"
         const val STREAM_PATH = "/pebblekit2/send_receive"
         private val PING = 15.seconds
 
@@ -301,6 +306,7 @@ class McpServer(
                 featureEnabled = config::featureEnabled,
                 files = FileStore(context),
                 watch = PebbleStreams(context),
+                cache = MessageCache.forApp(context),
             )
         }
 
@@ -342,6 +348,56 @@ class McpServer(
             call.respondText("", ContentType.Text.Plain, HttpStatusCode.Accepted)
         } else {
             json(call, HttpStatusCode.OK, response)
+        }
+    }
+
+    private suspend fun cacheRequest(call: ApplicationCall) {
+        suspend fun error(status: HttpStatusCode, message: String) {
+            json(call, status, JSONObject().put("error", message))
+        }
+        if (!featureEnabled(PebbleTools.FEATURE)) return error(HttpStatusCode.Forbidden, "PebbleKit is off.")
+        // Split only the fixed part: the remaining name can contain slashes.
+        val parts = call.request.path().removePrefix("$CACHE_PATH/").split('/', limit = 3)
+        val uuid = Watch.resolve(parts.first()) ?: return error(HttpStatusCode.BadRequest, "Invalid UUID.")
+        val name = parts.getOrNull(2)?.decodeURLPart()
+        val method = call.request.httpMethod
+        val config = parts.getOrNull(1) == "config" && name == null
+        if (!config && parts.getOrNull(1) != "messages") return error(HttpStatusCode.NotFound, "Unknown route.")
+        if (method !in setOf(HttpMethod.Get, HttpMethod.Put, HttpMethod.Delete) ||
+            (method == HttpMethod.Put && name != null)
+        ) return error(HttpStatusCode.MethodNotAllowed, "Unsupported method.")
+        try {
+            val body = if (method == HttpMethod.Put) {
+                val length = call.request.contentLength()
+                    ?: return error(HttpStatusCode.LengthRequired, "Content-Length required.")
+                if (length !in 1..8_388_608L) return error(HttpStatusCode(413, "Too large"), "Expected 1–8388608 bytes.")
+                JSONObject(String(call.receive<ByteArray>(), Charsets.UTF_8))
+            } else null
+            val result = withContext(Dispatchers.IO) {
+                when {
+                    method == HttpMethod.Delete -> {
+                        if (config) cache.configure(uuid, null) else cache.delete(uuid, name)
+                        JSONObject().put("deleted", true)
+                    }
+                    config -> (if (body != null) cache.configure(uuid, body) else cache.config(uuid))?.json()
+                    body != null -> {
+                        cache.put(uuid, body)
+                        JSONObject().put("stored", body.length())
+                    }
+                    name == null -> JSONObject().put("messages", cache.list(uuid))
+                    else -> cache.get(uuid, name)?.let { JSONObject().put("tuples", it) }
+                }
+            }
+            if (result == null) return error(HttpStatusCode.NotFound, "Not cached.")
+            json(call, HttpStatusCode.OK, result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: JSONException) {
+            error(HttpStatusCode.BadRequest, "Invalid cache JSON.")
+        } catch (_: IllegalArgumentException) {
+            error(HttpStatusCode.BadRequest, "Invalid cache key, registration or tuples.")
+        } catch (_: java.io.IOException) {
+            error(HttpStatusCode.InternalServerError, "Cache storage failed.")
         }
     }
 

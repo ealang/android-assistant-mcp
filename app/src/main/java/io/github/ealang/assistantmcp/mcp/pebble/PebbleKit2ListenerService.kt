@@ -7,6 +7,10 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.RemoteException
 import android.util.Log
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import io.github.ealang.assistantmcp.Config
 import io.rebble.pebblekit2.common.SendDataCallback
 import io.rebble.pebblekit2.common.UniversalRequestResponse
@@ -18,7 +22,7 @@ import io.rebble.pebblekit2.common.UniversalRequestResponse
  * CoreApp binds to this for a watchapp that names this app's package as its
  * companion, for as long as that app is open on the watch. It reports the
  * app opening and closing and hands over each message the app sends, and
- * all three go into [WatchInbox] for a caller to read.
+ * all go into [WatchInbox] except registered local cache lookups.
  *
  * A message is acknowledged as soon as it is queued. The watch is told its
  * message reached the phone, which is all this app can know: whoever acts
@@ -30,6 +34,13 @@ import io.rebble.pebblekit2.common.UniversalRequestResponse
  * rather than an acknowledgement nobody will honour.
  */
 class PebbleKit2ListenerService : Service() {
+
+    private lateinit var cache: MessageCache
+
+    override fun onCreate() {
+        super.onCreate()
+        cache = MessageCache.forApp(this)
+    }
 
     private val binder = object : UniversalRequestResponse.Stub() {
         override fun request(data: Bundle?, callback: SendDataCallback?) {
@@ -58,7 +69,32 @@ class PebbleKit2ListenerService : Service() {
         when (action) {
             ACTION_RECEIVE_DATA -> {
                 val dictionary = data.getBundle(PebbleKit2.KEY_DATA_DICTIONARY) ?: Bundle()
-                WatchInbox.put(uuid, WatchInbox.Kind.MESSAGE, PebbleKit2.toTuples(dictionary))
+                val tuples = PebbleKit2.toTuples(dictionary)
+                val name = try {
+                    cache.match(uuid, tuples)
+                } catch (_: IllegalArgumentException) {
+                    return answer(true, false)
+                }
+                if (name == null) {
+                    WatchInbox.put(uuid, WatchInbox.Kind.MESSAGE, tuples)
+                } else {
+                    val context = applicationContext
+                    try {
+                        replies.execute {
+                            try {
+                                if (!Config(context).featureEnabled(PebbleTools.FEATURE)) return@execute
+                                val reply = cache.reply(uuid, name) ?: return@execute
+                                if (PebbleKit2.reply(context, uuid, reply) is PebbleKit2.Send.Failed) {
+                                    Log.w(TAG, "Cache reply was not acknowledged")
+                                }
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Cache reply failed", e)
+                            }
+                        }
+                    } catch (_: RejectedExecutionException) {
+                        return answer(true, false)
+                    }
+                }
             }
             ACTION_APP_OPENED -> {
                 WatchInbox.put(uuid, WatchInbox.Kind.OPENED)
@@ -84,6 +120,7 @@ class PebbleKit2ListenerService : Service() {
     }
 
     private companion object {
+        private val replies = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32))
         const val TAG = "AssistantMcpPk2In"
         const val ACTION_RECEIVE_DATA = "ACTION_RECEIVE_DATA_FROM_WATCH"
         const val ACTION_APP_OPENED = "APP_OPENED"

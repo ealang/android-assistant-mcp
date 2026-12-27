@@ -6,6 +6,7 @@ import io.github.ealang.assistantmcp.mcp.files.FileTools
 import io.github.ealang.assistantmcp.mcp.files.ServedFile
 import io.github.ealang.assistantmcp.mcp.files.ServedFiles
 import io.github.ealang.assistantmcp.mcp.pebble.PebbleKit2
+import io.github.ealang.assistantmcp.mcp.pebble.MessageCache
 import io.github.ealang.assistantmcp.mcp.pebble.PebbleTools
 import io.github.ealang.assistantmcp.mcp.pebble.WatchCode
 import io.github.ealang.assistantmcp.mcp.pebble.WatchFailure
@@ -70,12 +71,14 @@ class McpServerTest {
         },
     )
 
+    private val cache = MessageCache(File(root, "config"), File(root, "cache"))
     private val server = McpServer(
         "127.0.0.1", port, { token }, onDied = {}, log = log,
         tools = tools,
         featureEnabled = { it !in off },
         files = FolderFiles(File(root, "files")),
         watch = watch,
+        cache = cache,
     )
 
     @BeforeTest
@@ -86,6 +89,95 @@ class McpServerTest {
         server.stop()
         root.deleteRecursively()
     }
+
+    // --------------------------------------------------------- watch cache
+    private val app = "00000000-1111-2222-3333-444444444444"
+    private val cacheBase = "/pebblekit2/cache/$app"
+    private val keys = """{"request_key":10500,"response_key":10501,"status_key":10502}"""
+    private val sample = """{"map/0/1":[{"key":10503,"type":"bytes","value":"AQI="}],"note":[{"key":5,"type":"string","value":"Hi"}]}"""
+
+    @Test
+    fun `cache HTTP auth feature switch and validation before mutation`() {
+        val url = "$cacheBase/config"
+        assertEquals(401, send(request(url, null).GET()).statusCode())
+        off += PebbleTools.FEATURE
+        assertEquals(403, send(request(url).PUT(body(keys))).statusCode())
+        off.clear()
+        assertEquals(400, send(request(url).PUT(body(keys.replace("10502", "10501")))).statusCode())
+        assertEquals(200, send(request(url).PUT(body(keys))).statusCode())
+        val messages = "$cacheBase/messages"
+        for (invalid in listOf(sample.replace(":5,", ":10501,"), sample.replace("AQI=", "???"),
+            sample.replace("\"key\":5", "\"key\":10502"), sample.replace("bytes", "unknown"))) {
+            assertEquals(400, send(request(messages).PUT(body(invalid))).statusCode())
+        }
+        assertEquals(0, cache.list(app).length())
+        assertEquals(200, send(request(messages).PUT(body(sample))).statusCode())
+        val listing = JSONObject(send(request(messages).GET()).body()).getJSONArray("messages")
+        assertEquals(2, listing.length())
+        assertTrue(listing.getJSONObject(0).has("expires_at_ms"))
+        assertFalse(listing.toString().contains("AQI="))
+        assertTrue(send(request("$messages/map/0/1").GET()).body().contains("AQI="))
+        assertEquals(200, send(request("$messages/map%2F0%2F1").DELETE()).statusCode())
+        assertEquals(404, send(request("$messages/map/0/1").GET()).statusCode())
+        assertEquals(1, cache.list(app).length())
+        assertEquals(200, send(request(messages).DELETE()).statusCode())
+        assertEquals(0, cache.list(app).length())
+        assertEquals(200, send(request(url).GET()).statusCode())
+        assertEquals(200, send(request(url).DELETE()).statusCode())
+        assertEquals(404, send(request(url).GET()).statusCode())
+    }
+
+    @Test
+    fun `cache replacement preserves unrelated entries and supplies a typed envelope`() {
+        cache.configure(app, JSONObject(keys))
+        cache.put(app, JSONObject(sample))
+        cache.put(app, JSONObject("""{"note":[{"key":5,"type":"string","value":"Updated"}]}"""))
+        val reply = cache.reply(app, "note")!!
+        assertEquals("Updated", reply.getJSONObject(0).getString("value"))
+        assertEquals(10501, reply.getJSONObject(1).getInt("key"))
+        assertEquals(10502, reply.getJSONObject(2).getInt("key"))
+        assertEquals(2, reply.getJSONObject(2).getInt("length"))
+        assertEquals(2, cache.reply(app, "map/0/1")!!.getJSONObject(0).getInt("length"))
+        val miss = cache.reply(app, "missing")!!
+        assertEquals(2, miss.length())
+        assertEquals("missing", miss.getJSONObject(0).getString("value"))
+        assertEquals(404, miss.getJSONObject(1).getInt("value"))
+        assertFailsWith<IllegalArgumentException> {
+            cache.match(app, JSONArray("""[{"key":10500,"type":"uint","value":1}]"""))
+        }
+        cache.configure(app, null)
+        assertEquals(null, cache.match(app, JSONArray("""[{"key":10500,"type":"string","value":"note"}]""")))
+        assertEquals(2, cache.list(app).length())
+    }
+
+    @Test
+    fun `registered requests survive restart, isolate apps and expire from write`() {
+        cache.configure(app, JSONObject(keys))
+        cache.put(app, JSONObject(sample))
+        var time = System.currentTimeMillis()
+        val restored = MessageCache(File(root, "config"), File(root, "cache")) { time }
+        val request = JSONArray("""[{"key":10500,"type":"string","value":"map/0/1"}]""")
+        assertEquals(null, restored.match(app, JSONArray("""[{"key":10006,"type":"uint","value":1}]""")))
+        assertEquals("map/0/1", restored.match(app, request))
+        val other = app.replaceFirst("0", "1")
+        assertEquals(null, restored.match(other, request))
+        restored.configure(other, JSONObject(keys))
+        fun status(uuid: String) = restored.reply(uuid, "map/0/1")!!.let { it.getJSONObject(it.length() - 1).getInt("value") }
+        assertEquals(404, status(other))
+        time += MessageCache.TTL / 2
+        assertEquals(200, status(app))
+        assertEquals("map/0/1", restored.reply(app, "map/0/1")!!.getJSONObject(1).getString("value"))
+        time += MessageCache.TTL / 2 + 1000
+        assertEquals(404, status(app))
+        assertEquals(1, File(root, "cache/$app").list()!!.size)
+        restored.put(other, JSONObject(sample))
+        assertFalse(File(root, "cache/$app").exists())
+        WatchInbox.stream(app, 0).use { stream ->
+            assertEquals(42, WatchInbox.reply(app) { 42 })
+            assertEquals(true, stream.send { true })
+        }
+    }
+
 
     // ---------------------------------------------------------------- auth
 
