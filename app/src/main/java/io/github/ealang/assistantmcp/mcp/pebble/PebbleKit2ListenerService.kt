@@ -7,10 +7,6 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.RemoteException
 import android.util.Log
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 import io.github.ealang.assistantmcp.Config
 import io.rebble.pebblekit2.common.SendDataCallback
 import io.rebble.pebblekit2.common.UniversalRequestResponse
@@ -79,21 +75,15 @@ class PebbleKit2ListenerService : Service() {
                     WatchInbox.put(uuid, WatchInbox.Kind.MESSAGE, tuples)
                 } else {
                     val context = applicationContext
-                    try {
-                        replies.execute {
-                            try {
-                                if (!Config(context).featureEnabled(PebbleTools.FEATURE)) return@execute
-                                val reply = cache.reply(uuid, name) ?: return@execute
-                                if (PebbleKit2.reply(context, uuid, reply) is PebbleKit2.Send.Failed) {
-                                    Log.w(TAG, "Cache reply was not acknowledged")
-                                }
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Cache reply failed", e)
-                            }
+                    val store = cache
+                    val queued = replies.offer(uuid) {
+                        if (!Config(context).featureEnabled(PebbleTools.FEATURE)) return@offer
+                        val reply = store.reply(uuid, name) ?: return@offer
+                        if (PebbleKit2.reply(context, uuid, reply) is PebbleKit2.Send.Failed) {
+                            Log.w(TAG, "Cache reply was not acknowledged")
                         }
-                    } catch (_: RejectedExecutionException) {
-                        return answer(true, false)
                     }
+                    if (!queued) return answer(true, false)
                 }
             }
             ACTION_APP_OPENED -> {
@@ -120,7 +110,7 @@ class PebbleKit2ListenerService : Service() {
     }
 
     private companion object {
-        private val replies = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32))
+        private val replies = CacheReplies()
         const val TAG = "AssistantMcpPk2In"
         const val ACTION_RECEIVE_DATA = "ACTION_RECEIVE_DATA_FROM_WATCH"
         const val ACTION_APP_OPENED = "APP_OPENED"
